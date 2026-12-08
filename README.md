@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/martinezooo/keyjitsu/actions/workflows/ci.yml/badge.svg)](https://github.com/martinezooo/keyjitsu/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/martinezooo)
 
 A local keyboard manager for the [ZSA Voyager](https://www.zsa.io/voyager). View and edit layers, customize RGB lighting, track key usage and build QMK firmware on your own computer.
 
