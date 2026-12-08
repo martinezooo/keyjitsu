@@ -1,6 +1,6 @@
 [package]
 name = "keyjitsu"
-version = "0.10.0-beta.7"
+version = "0.10.0-beta.8"
 edition = "2021"
 description = "GUI and CLI manager for the ZSA Voyager: live layout, heatmap, per-key RGB and effects, local QMK builds with tap dances, a layer minimap. No daemon, no cloud."
 repository = "https://github.com/martinezooo/keyjitsu"
@@ -16,7 +16,7 @@ clap = { version = "4", features = ["derive"] }
 hidapi = "2"
 nusb = "0.2.4"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 ureq = { version = "2", features = ["json"] }
 directories = "5"
 libc = "0.2"

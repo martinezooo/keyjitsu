@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a reproducible problem with Keyjitsu.
+title: "[Bug]: "
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Keyjitsu version
+      placeholder: "e.g. 0.10.0-beta.7"
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and architecture
+      placeholder: "e.g. macOS arm64, Ubuntu x86_64, Windows 11"
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Keyboard and firmware
+      description: Include the Voyager firmware revision and whether it is Oryx or Keyjitsu-built, if relevant.
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Describe the steps, expected behavior and actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Remove sensitive information before uploading.

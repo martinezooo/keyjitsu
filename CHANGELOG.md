@@ -5,7 +5,15 @@ All notable changes to Keyjitsu are documented here. This project follows
 
 ## [Unreleased]
 
-- Use the signed release channel for macOS and attach experimental Linux and Windows archives built from the same source tag.
+## [0.10.0-beta.8]
+
+### Security
+- Update `serde_json` to 1.0.157 and `url` to 2.5.9 to address RUSTSEC-2026-0659, RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0592.
+- Update `rustix` to 1.1.6 to address RUSTSEC-2026-0486.
+
+### Changed
+- Publish the signed macOS package and experimental Linux and Windows archives from the same source tag.
+- Clarify platform support, installation and contribution instructions.
 
 ## [0.10.0-beta.7] - 2026-11-08
 

@@ -1,12 +1,12 @@
 # Keyjitsu
 
-[![CI](https://github.com/martinezooo/keyjitsu/actions/workflows/ci.yml/badge.svg)](https://github.com/martinezooo/keyjitsu/actions/workflows/ci.yml)
+[![CI](https://github.com/martinezooo/keyjitsu/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/martinezooo/keyjitsu/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/martinezooo)
 
-A local keyboard manager for the [ZSA Voyager](https://www.zsa.io/voyager). View and edit layers, customize RGB lighting, track key usage and build QMK firmware on your own computer.
+**Local keyboard management for the [ZSA Voyager](https://www.zsa.io/voyager).** Edit layouts, customize RGB effects, track key usage and compile QMK firmware on your own computer. No account or telemetry.
 
-**[Download 0.10.0-beta.7](https://github.com/martinezooo/keyjitsu/releases/tag/signed-macos-v0.10.0-beta.7-50f93f9)** · [Installation](#installation) · [All releases](https://github.com/martinezooo/keyjitsu/releases)
+**[Download Keyjitsu](https://github.com/martinezooo/keyjitsu/releases/latest)** · [Installation](#installation) · [Changelog](CHANGELOG.md) · [Discussions](https://github.com/martinezooo/keyjitsu/discussions)
 
 ![Keyjitsu layout editor](docs/app.png)
 
@@ -14,9 +14,9 @@ A local keyboard manager for the [ZSA Voyager](https://www.zsa.io/voyager). View
 
 | Platform | Architecture | Status | Distribution |
 | --- | --- | --- | --- |
-| macOS | Apple Silicon (arm64) | Primary, hardware-tested | Signed and notarized DMG / ZIP |
-| Linux | x86_64 | Experimental | TAR.GZ |
-| Windows | x86_64 | Experimental | ZIP |
+| [macOS](#macos) | Apple Silicon (arm64) | Primary, hardware-tested | Signed and notarized DMG / ZIP |
+| [Linux](#linux-experimental) | x86_64 | Experimental | TAR.GZ |
+| [Windows](#windows-experimental) | x86_64 | Experimental | ZIP |
 
 Keyjitsu is in beta. CI builds, lints and tests all three platforms, but live Voyager testing has focused on macOS. Linux and Windows USB access, firmware flashing and desktop integration still need hardware validation. Other architectures and keyboards are not officially supported.
 
@@ -57,13 +57,13 @@ RGB effects running on a physical Voyager:
 
 ## Installation
 
-Download the appropriate archive from [the current beta release](https://github.com/martinezooo/keyjitsu/releases/tag/signed-macos-v0.10.0-beta.7-50f93f9). SHA-256 checksums are provided with the release assets.
+Download the appropriate package from [Releases](https://github.com/martinezooo/keyjitsu/releases/latest). Choose the DMG for macOS, TAR.GZ for Linux or ZIP for Windows. SHA-256 checksums are attached to the release.
 
 ### macOS
 
 Open the signed DMG and drag Keyjitsu into Applications. The Apple Silicon build is Developer ID signed and notarized.
 
-Starting with beta.5, Settings can check signed prereleases and download a verified update. Keyjitsu checks the SHA-256 digest, Developer ID, bundle identifier and notarization before installing; installation requires confirmation and preserves user data. If replacement fails, the updater attempts to restore the previous app.
+Starting with beta.5, Settings can check signed releases and download a verified update. Keyjitsu checks the SHA-256 digest, Developer ID, bundle identifier and notarization before installing; installation requires confirmation and preserves user data. If replacement fails, the updater attempts to restore the previous app.
 
 If you have beta.4 or earlier, install a recent signed DMG manually once: the older update checker misses prereleases. Use the signed releases rather than the older ad-hoc-signed CI archives.
 
@@ -162,7 +162,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-Report bugs and request features in [GitHub Issues](https://github.com/martinezooo/keyjitsu/issues). Include your platform, Keyjitsu version and keyboard firmware information where relevant. For security issues, see [SECURITY.md](SECURITY.md).
+Use [GitHub Issues](https://github.com/martinezooo/keyjitsu/issues) for bugs and feature requests, and [Discussions](https://github.com/martinezooo/keyjitsu/discussions) for questions and layout ideas. See [CONTRIBUTING.md](CONTRIBUTING.md) for development and testing, and [SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
 If you find Keyjitsu useful, you can support the project through [GitHub Sponsors](https://github.com/sponsors/martinezooo) or [Ko-fi](https://ko-fi.com/martinezooo).
 

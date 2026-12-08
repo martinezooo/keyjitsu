@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and discussions
+    url: https://github.com/martinezooo/keyjitsu/discussions
+    about: Ask a question or share ideas with the community.
+  - name: Private vulnerability reporting
+    url: https://github.com/martinezooo/keyjitsu/security/advisories/new
+    about: Report vulnerabilities privately.
