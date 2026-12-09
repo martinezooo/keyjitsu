@@ -3,6 +3,8 @@
 //! (per-key RGB, built-in-keyboard guard, autolayer rules).
 
 mod firmware;
+#[cfg(test)]
+mod first_run_tests;
 mod fx;
 mod heatmap_page;
 mod live;
@@ -104,7 +106,7 @@ pub fn run(serial: Option<String>) -> Result<()> {
         Box::new(move |cc| {
             #[cfg(target_os = "macos")]
             crate::macos_status::install(cc.egui_ctx.clone());
-            let mut app = App::new(cc, serial);
+            let mut app = App::new(&cc.egui_ctx, serial);
             // QA: preview the build modal without running a build.
             if std::env::var("KEYJITSU_BUILD_DEMO").is_ok() {
                 app.build_open = true;
@@ -804,10 +806,10 @@ fn replace_layout_scoped_state(cfg: &mut config::Config, hash: &str, state: Layo
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, serial: Option<String>) -> App {
-        setup_style(&cc.egui_ctx);
-        setup_fonts(&cc.egui_ctx);
-        let (erx, cmd_tx, device_handle) = worker::spawn_device_worker(serial, cc.egui_ctx.clone());
+    fn new(ctx: &egui::Context, serial: Option<String>) -> App {
+        setup_style(ctx);
+        setup_fonts(ctx);
+        let (erx, cmd_tx, device_handle) = worker::spawn_device_worker(serial, ctx.clone());
         let (cfg, config_load_error) = match config::load_checked() {
             Ok(cfg) => (cfg, None),
             Err(e) => (
@@ -871,7 +873,7 @@ impl App {
                 a.effect = Effect::Off;
             }
         }
-        let anim_handle = rgb_anim::spawn(anim.clone(), cmd_tx.clone(), cc.egui_ctx.clone());
+        let anim_handle = rgb_anim::spawn(anim.clone(), cmd_tx.clone(), ctx.clone());
         // QA helpers: open a deterministic layer/key without mutating the
         // user's saved draft. Invalid layer indices simply render empty.
         let qa_view_layer = std::env::var("KEYJITSU_LAYER")
@@ -879,7 +881,7 @@ impl App {
             .and_then(|value| value.parse::<u8>().ok())
             .unwrap_or(0);
         let mut app = App {
-            egui_ctx: cc.egui_ctx.clone(),
+            egui_ctx: ctx.clone(),
             _device_handle: device_handle,
             erx,
             cmd_tx,
@@ -1016,7 +1018,7 @@ impl App {
             flash_cancel: Arc::new(AtomicBool::new(false)),
             flash_close_blocked: false,
             env: localbuild::detect_env(),
-            monitors_cache: fetch_monitors(&cc.egui_ctx),
+            monitors_cache: fetch_monitors(ctx),
             monitors_checked: Instant::now(),
             picker_open: false,
             picker_cat: 0,
@@ -1541,7 +1543,7 @@ impl App {
         true
     }
 
-    pub(super) fn update_frame(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    pub(super) fn update_frame(&mut self, ctx: &egui::Context) {
         self.drain_events();
         self.reconcile_background_jobs(ctx);
 
