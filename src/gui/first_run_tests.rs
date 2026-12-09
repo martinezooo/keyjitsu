@@ -151,7 +151,19 @@ fn first_run_skip_is_persistent() {
     let output = ui.settle();
     log_visible(&output, ui.screen, "FIRST RUN AT MINIMUM WINDOW SIZE");
     assert!(find_text(&output, ui.screen, "Welcome to Keyjitsu").is_some());
-    let skip = find_text(&output, ui.screen, "Skip for now")
+    assert!(find_text(&output, ui.screen, "Firmware setup").is_some());
+    assert!(find_text(&output, ui.screen, "Set up Keyjitsu").is_some());
+    assert!(find_text(
+        &output,
+        ui.screen,
+        "Required to remap keys, add layers and apply permanent layout changes."
+    )
+    .is_some());
+    assert!(visible_text(&output, ui.screen).iter().any(
+        |(label, _)| label.contains("Layout previews, heatmaps and live RGB remain available.")
+    ));
+    assert!(find_text(&output, ui.screen, "Firmware tools (optional)").is_none());
+    let skip = find_text(&output, ui.screen, "Continue with limited functionality")
         .expect("skip must be visible at minimum window size");
     ui.click(skip);
     assert!(!ui.app.show_welcome);
@@ -212,9 +224,9 @@ fn first_run_installs_qmk_from_welcome() {
     if connected_serial.is_some() {
         assert!(find_text(&output, ui.screen, "Voyager connected").is_some());
     }
-    let setup = find_text(&output, ui.screen, "Set up firmware tools")
+    let setup = find_text(&output, ui.screen, "Set up Keyjitsu")
         .expect("firmware setup must be available directly on the welcome page");
-    assert!(find_text(&output, ui.screen, "Skip for now").is_some());
+    assert!(find_text(&output, ui.screen, "Continue with limited functionality").is_some());
     println!("Setup button reachable directly on welcome page at {setup:?}");
     let start = Instant::now();
     output = ui.click(setup);
@@ -224,7 +236,7 @@ fn first_run_installs_qmk_from_welcome() {
     );
     assert!(ui.app.setup_rx.is_some());
     assert!(find_text(&output, ui.screen, "Cancel setup").is_some());
-    assert!(find_text(&output, ui.screen, "Skip for now").is_none());
+    assert!(find_text(&output, ui.screen, "Continue with limited functionality").is_none());
     log_visible(&output, ui.screen, "SETUP RUNNING");
     let deadline = start + Duration::from_secs(180);
     let mut last_line = String::new();

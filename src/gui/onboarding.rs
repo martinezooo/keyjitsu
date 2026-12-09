@@ -1,5 +1,5 @@
-//! Optional first-run setup. Firmware provisioning must be explicitly requested;
-//! a new user can explore the keyboard without installing a compiler.
+//! First-run setup recommends the firmware tools required to apply layout changes.
+//! Provisioning still requires consent; limited functionality remains available.
 
 use super::*;
 
@@ -52,19 +52,15 @@ impl App {
                     ui.label("Keyjitsu will not overwrite an unknown firmware state.");
                 }
                 _ => {
-                    ui.label("You can explore layouts, heatmaps and lighting without installing build tools.");
+                    ui.label("Your keyboard is ready to explore.");
                 }
             }
 
             ui.add_space(18.0);
             ui.separator();
             ui.add_space(12.0);
-            ui.label(
-                RichText::new("Firmware tools (optional)")
-                    .strong()
-                    .size(16.0),
-            );
-            ui.label("Install these tools only if you want to compile custom firmware. Setup does not flash your keyboard.");
+            ui.label(RichText::new("Firmware setup").strong().size(16.0));
+            ui.label("Required to remap keys, add layers and apply permanent layout changes.");
             ui.add_space(8.0);
             if self.env.is_ready() && !self.setup_busy {
                 ui.horizontal(|ui| {
@@ -82,11 +78,12 @@ impl App {
                 }
             } else {
                 if cfg!(target_os = "windows") {
-                    ui.weak("A one-time QMK MSYS installation is needed on Windows.");
+                    ui.weak("One-time setup. QMK MSYS is required on Windows.");
                 } else {
-                    ui.weak("A full setup downloads roughly 250–300 MB and uses around 1.5 GB on disk. Existing tools are reused.");
+                    ui.weak("One-time setup. About 250–300 MB to download, around 1.5 GB on disk. Existing tools are reused.");
                 }
-                self.ui_managed_setup(ui, "Set up firmware tools");
+                ui.weak("Setup does not flash your keyboard.");
+                self.ui_managed_setup(ui, "Set up Keyjitsu");
             }
 
             ui.add_space(20.0);
@@ -94,7 +91,7 @@ impl App {
                 let label = if self.env.is_ready() {
                     "Continue to Keyjitsu"
                 } else {
-                    "Skip for now"
+                    "Continue with limited functionality"
                 };
                 let response = if self.env.is_ready() {
                     ui.add(
@@ -115,7 +112,7 @@ impl App {
                     self.egui_ctx.request_repaint();
                 }
                 if !self.env.is_ready() {
-                    ui.weak("You can install the tools later in Settings → Firmware build.");
+                    ui.weak("Layout previews, heatmaps and live RGB remain available. Finish setup later in Settings → Firmware build.");
                 }
             }
         });
