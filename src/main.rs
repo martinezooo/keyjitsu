@@ -136,6 +136,9 @@ enum Cmd {
         /// Force managed sources and, on Unix, private tools
         #[arg(long)]
         managed: bool,
+        /// Reinstall the pinned managed sources and private build tools
+        #[arg(long, conflicts_with = "managed")]
+        repair: bool,
     },
     /// Build firmware locally from your layout + key remaps (headless QMK)
     BuildLocal {
@@ -352,11 +355,18 @@ fn run(cli: Cli) -> Result<()> {
             }),
             StatusLedAction::Release => kb.send(Command::StatusLedControl(false)),
         }),
-        Cmd::SetupQmk { managed } => {
+        Cmd::SetupQmk { managed, repair } => {
             let cancel = Arc::new(AtomicBool::new(false));
             let flag = cancel.clone();
             ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst))?;
-            let dir = managed_qmk::install(managed, &cancel, &|line| println!("{line}"))?;
+            let mode = if repair {
+                managed_qmk::InstallMode::Repair
+            } else if managed {
+                managed_qmk::InstallMode::Managed
+            } else {
+                managed_qmk::InstallMode::Reuse
+            };
+            let dir = managed_qmk::install(mode, &cancel, &|line| println!("{line}"))?;
             println!("Firmware environment: {}", dir.display());
             Ok(())
         }

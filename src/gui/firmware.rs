@@ -22,7 +22,10 @@ impl App {
         latest: bool,
         expected_state: Option<String>,
     ) {
-        if self.flash_in_progress() {
+        if self.setup_busy
+            || self.flash_in_progress()
+            || (self.build_busy && expected_state.is_none())
+        {
             return;
         }
         self.expected_firmware_generation = expected_state.as_ref().and(self.connection_generation);
@@ -775,7 +778,7 @@ impl App {
         self.ui_build_environment_details(ui);
     }
 
-    fn ui_build_environment_details(&self, ui: &mut egui::Ui) {
+    fn ui_build_environment_details(&mut self, ui: &mut egui::Ui) {
         egui::CollapsingHeader::new("Build environment details").show(ui, |ui| {
             for (ready, label) in [
                 (self.env.qmk_cli, "QMK tools"),
@@ -805,6 +808,16 @@ impl App {
                         .size(11.0)
                         .monospace(),
                 );
+            }
+            if crate::managed_qmk::supported() && crate::managed_qmk::has_installation() {
+                let idle = !self.setup_busy && !self.build_busy && !self.flash_in_progress()
+                    && if cfg!(target_os = "windows") { self.env.msys_ready } else { self.env.make };
+                if ui.add_enabled(idle, egui::Button::new("Repair managed environment"))
+                    .on_hover_text("Reinstall the pinned sources and private tools. Previous copies are kept, requiring extra disk space. No flashing.")
+                    .clicked()
+                {
+                    self.start_managed_setup(crate::managed_qmk::InstallMode::Repair);
+                }
             }
             if let Some(Ok(message)) = &self.setup_result {
                 ui.weak(message);
@@ -875,13 +888,15 @@ impl App {
                     .on_hover_text("Install firmware build tools without flashing the keyboard.")
                     .clicked()
                 {
-                    self.start_managed_setup();
+                    self.start_managed_setup(crate::managed_qmk::InstallMode::Reuse);
                 }
                 if ui.button("Recheck").clicked() {
                     self.env = localbuild::detect_env();
                 }
             });
-            if let Some(Err(message)) = &self.setup_result {
+            if self.setup_cancelled {
+                ui.label("Setup canceled. Resume when ready.");
+            } else if let Some(Err(message)) = &self.setup_result {
                 ui.colored_label(
                     pal::AMBER,
                     "Setup incomplete. Retry or continue with limited functionality.",
@@ -911,27 +926,40 @@ impl App {
         }
     }
 
-    fn start_managed_setup(&mut self) {
+    fn start_managed_setup(&mut self, mode: crate::managed_qmk::InstallMode) {
         if self.setup_busy || self.build_busy || self.flash_in_progress() {
             return;
         }
         self.setup_busy = true;
+        self.setup_cancelled = false;
+        self.last_build_bin = None;
+        self.last_build_state_id = None;
         self.setup_stage = crate::managed_qmk::SetupStage::Preparing;
         self.setup_log.clear();
         self.setup_result = None;
         self.setup_cancel = Arc::new(AtomicBool::new(false));
         self.setup_rx = Some(crate::managed_qmk::spawn_setup(
+            mode,
             self.setup_cancel.clone(),
             self.egui_ctx.clone(),
         ));
     }
 
     pub(super) fn poll_managed_setup(&mut self) {
-        let messages: Vec<_> = self
-            .setup_rx
-            .as_ref()
-            .map(|rx| rx.try_iter().collect())
-            .unwrap_or_default();
+        let mut messages = Vec::new();
+        let mut disconnected = false;
+        if let Some(rx) = &self.setup_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(message) => messages.push(message),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
         for message in messages {
             match message {
                 crate::managed_qmk::SetupMsg::Stage(stage) => self.setup_stage = stage,
@@ -955,6 +983,13 @@ impl App {
                         Err(message)
                     });
                 }
+                crate::managed_qmk::SetupMsg::Cancelled => {
+                    self.setup_busy = false;
+                    self.setup_rx = None;
+                    self.env = localbuild::detect_env();
+                    self.setup_cancelled = true;
+                    self.setup_result = None;
+                }
                 crate::managed_qmk::SetupMsg::Failed(error) => {
                     self.setup_busy = false;
                     self.setup_rx = None;
@@ -962,6 +997,12 @@ impl App {
                     self.setup_result = Some(Err(error));
                 }
             }
+        }
+        if disconnected && self.setup_busy {
+            self.setup_busy = false;
+            self.setup_rx = None;
+            self.env = localbuild::detect_env();
+            self.setup_result = Some(Err("Setup worker stopped unexpectedly. Retry setup.".into()));
         }
     }
 
@@ -982,8 +1023,12 @@ impl App {
                 | Some(FlashState::WaitingForBootloader)
                 | Some(FlashState::Working { .. })
         );
+        let operations_idle = !self.setup_busy && !self.build_busy;
+        if !operations_idle {
+            ui.weak("Finish the current firmware operation first.");
+        }
         ui.horizontal(|ui| {
-            let can_latest = self.connected.is_some() && !busy;
+            let can_latest = self.connected.is_some() && !busy && operations_idle;
             if ui
                 .add_enabled(can_latest, egui::Button::new("Flash latest from Oryx"))
                 .on_hover_text(
@@ -993,7 +1038,7 @@ impl App {
             {
                 self.start_flash_job(None, true, None);
             }
-            let can_input = !self.flash_input.trim().is_empty() && !busy;
+            let can_input = !self.flash_input.trim().is_empty() && !busy && operations_idle;
             if ui
                 .add_enabled(can_input, egui::Button::new("Flash file or URL"))
                 .clicked()

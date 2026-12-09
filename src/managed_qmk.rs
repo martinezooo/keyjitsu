@@ -10,7 +10,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use eframe::egui;
@@ -83,6 +83,23 @@ const ARCHIVES: &[Archive] = &[
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallMode {
+    Reuse,
+    Managed,
+    Repair,
+}
+
+impl InstallMode {
+    fn force_private(self) -> bool {
+        self != Self::Reuse
+    }
+
+    fn repair(self) -> bool {
+        self == Self::Repair
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetupStage {
     Preparing,
     Sources,
@@ -108,6 +125,7 @@ pub enum SetupMsg {
     Log(String),
     Ready(PathBuf),
     Failed(String),
+    Cancelled,
 }
 
 pub fn supported() -> bool {
@@ -143,18 +161,45 @@ pub fn bin_dirs() -> Vec<PathBuf> {
         .map(|p| vec![p.join("venv/bin"), p.join("arm/bin")])
         .unwrap_or_default()
 }
+/// A damaged managed tree must never be treated as an unmanaged checkout.
+pub fn owns_source(path: &Path) -> bool {
+    firmware_dir().is_ok_and(|owned| {
+        path == owned
+            || match (path.canonicalize(), owned.canonicalize()) {
+                (Ok(path), Ok(owned)) => path == owned,
+                _ => false,
+            }
+    })
+}
+
+pub fn has_installation() -> bool {
+    root_dir().is_ok_and(|root| root.is_dir())
+}
+
+// A cheap completeness probe, not a cryptographic integrity check. Repair
+// reinstalls the pinned archives when less obvious damage is suspected.
+const REQUIRED_SOURCE_FILES: &[&str] = &[
+    "Makefile",
+    "builddefs/build_keyboard.mk",
+    "quantum/quantum.c",
+    "keyboards/zsa/voyager/keyboard.json",
+    "keyboards/zsa/voyager/voyager.c",
+    "keyboards/zsa/voyager/config.h",
+    "keyboards/zsa/voyager/keymaps/default/keymap.c",
+    "lib/chibios/os/hal/hal.mk",
+    "lib/chibios/os/common/ext/ST/STM32F3xx/stm32f303xc.h",
+    "lib/chibios-contrib/os/hal/hal.mk",
+    "lib/lufa/LUFA/Drivers/USB/USB.h",
+    "lib/printf/src/printf/printf.c",
+    "modules/zsa/oryx/oryx.c",
+    "modules/zsa/oryx/qmk_module.json",
+];
+
 pub fn verify_source(path: &Path) -> bool {
     fs::read_to_string(path.join(".keyjitsu-managed-qmk")).is_ok_and(|s| s == MANIFEST)
-        && crate::localbuild::is_qmk_tree(path)
-        && [
-            "lib/chibios/os/hal",
-            "lib/chibios-contrib/os",
-            "lib/lufa/LUFA",
-            "lib/printf/src",
-            "modules/zsa/oryx",
-        ]
-        .iter()
-        .all(|rel| path.join(rel).is_dir())
+        && REQUIRED_SOURCE_FILES.iter().all(|rel| {
+            fs::symlink_metadata(path.join(rel)).is_ok_and(|m| m.is_file() && m.len() > 0)
+        })
 }
 pub fn verified() -> bool {
     root_dir().is_ok_and(|p| fs::read_to_string(p.join("verified")).is_ok_and(|s| s == MANIFEST))
@@ -198,7 +243,11 @@ pub fn lock_environment() -> Result<InstallLock> {
     }
     Ok(InstallLock { _file: file })
 }
-pub fn spawn_setup(cancel: Arc<AtomicBool>, ctx: egui::Context) -> Receiver<SetupMsg> {
+pub fn spawn_setup(
+    mode: InstallMode,
+    cancel: Arc<AtomicBool>,
+    ctx: egui::Context,
+) -> Receiver<SetupMsg> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let log = |line: String| {
@@ -209,9 +258,12 @@ pub fn spawn_setup(cancel: Arc<AtomicBool>, ctx: egui::Context) -> Receiver<Setu
             let _ = tx.send(SetupMsg::Stage(stage));
             ctx.request_repaint();
         };
-        match install_with_progress(false, &cancel, &log, &stage) {
+        match install_with_progress(mode, &cancel, &log, &stage) {
             Ok(path) => {
                 let _ = tx.send(SetupMsg::Ready(path));
+            }
+            Err(_) if cancel.load(Ordering::SeqCst) => {
+                let _ = tx.send(SetupMsg::Cancelled);
             }
             Err(error) => {
                 let _ = tx.send(SetupMsg::Failed(format!("{error:#}")));
@@ -222,22 +274,24 @@ pub fn spawn_setup(cancel: Arc<AtomicBool>, ctx: egui::Context) -> Receiver<Setu
     rx
 }
 
-pub fn install(force: bool, cancel: &AtomicBool, log: &dyn Fn(String)) -> Result<PathBuf> {
-    install_with_progress(force, cancel, log, &|_| {})
+pub fn install(mode: InstallMode, cancel: &AtomicBool, log: &dyn Fn(String)) -> Result<PathBuf> {
+    install_with_progress(mode, cancel, log, &|_| {})
 }
 
 fn install_with_progress(
-    force: bool,
+    mode: InstallMode,
     cancel: &AtomicBool,
     log: &dyn Fn(String),
     stage: &dyn Fn(SetupStage),
 ) -> Result<PathBuf> {
+    check_cancel(cancel)?;
     stage(SetupStage::Preparing);
     if !supported() {
         bail!("Managed setup supports Apple Silicon macOS, x86_64 Linux and Windows x86_64 with QMK MSYS.");
     }
     let env = crate::localbuild::detect_env();
-    if !force && env.is_ready() {
+    check_cancel(cancel)?;
+    if mode == InstallMode::Reuse && env.is_ready() {
         log("Using existing verified environment.".into());
         return env.firmware_dir.context("missing firmware path");
     }
@@ -251,20 +305,27 @@ fn install_with_progress(
     let _lock = lock_environment()?;
     let root = root_dir()?;
     let firmware = firmware_dir()?;
-    let _ = fs::remove_file(root.join("verified"));
+    check_cancel(cancel)?;
+    match fs::remove_file(root.join("verified")) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error).context("invalidating previous build verification"),
+    }
     stage(SetupStage::Sources);
-    if !verify_source(&firmware) {
+    if mode.repair() || !verify_source(&firmware) {
         let stage = tempfile::Builder::new()
             .prefix("sources-")
             .tempdir_in(&root)?;
         let dest = stage.path().join("firmware");
         fs::create_dir(&dest)?;
         install_into(&dest, cancel, log)?;
+        check_cancel(cancel)?;
         activate(&dest, &firmware)?;
     }
     check_cancel(cancel)?;
     if !cfg!(target_os = "windows")
-        && (force || crate::localbuild::system_tool_path("arm-none-eabi-gcc").is_none())
+        && (mode.force_private()
+            || crate::localbuild::system_tool_path("arm-none-eabi-gcc").is_none())
     {
         stage(SetupStage::Compiler);
         let (host, hash) = if cfg!(target_os = "macos") {
@@ -281,16 +342,19 @@ fn install_with_progress(
         let url = format!("https://armkeil.blob.core.windows.net/developer/Files/downloads/gnu/13.3.rel1/binrel/arm-gnu-toolchain-13.3.rel1-{host}-arm-none-eabi.tar.xz");
         unpack_tool(
             &root,
-            "arm",
-            "bin/arm-none-eabi-gcc",
-            &url,
-            hash,
+            ToolArchive {
+                name: "arm",
+                executable: "bin/arm-none-eabi-gcc",
+                url: &url,
+                hash,
+            },
+            mode,
             cancel,
             log,
         )?;
     }
     if !cfg!(target_os = "windows")
-        && (force || crate::localbuild::system_tool_path("qmk").is_none())
+        && (mode.force_private() || crate::localbuild::system_tool_path("qmk").is_none())
     {
         stage(SetupStage::Python);
         let (host, hash) = if cfg!(target_os = "macos") {
@@ -306,14 +370,32 @@ fn install_with_progress(
         };
         let url =
             format!("https://github.com/astral-sh/uv/releases/download/0.11.16/uv-{host}.tar.gz");
-        unpack_tool(&root, "uv", "uv", &url, hash, cancel, log)?;
+        unpack_tool(
+            &root,
+            ToolArchive {
+                name: "uv",
+                executable: "uv",
+                url: &url,
+                hash,
+            },
+            mode,
+            cancel,
+            log,
+        )?;
         let qmk = root.join("venv/bin/qmk");
-        if !qmk.is_file()
+        if mode.repair()
+            || !qmk.is_file()
             || !Command::new(&qmk)
                 .arg("--version")
                 .output()
                 .is_ok_and(|o| o.status.success())
         {
+            if mode.repair() {
+                // A broken managed interpreter can still pass a version probe.
+                // Keep it recoverable, then let uv provision a fresh runtime.
+                check_cancel(cancel)?;
+                preserve_previous(&root.join("python"))?;
+            }
             log("Installing isolated Python and pinned QMK dependencies…".into());
             let stage = tempfile::Builder::new()
                 .prefix("python-")
@@ -348,6 +430,7 @@ fn install_with_progress(
                 ])
                 .arg(&requirements);
             crate::localbuild::run_streamed(&mut cmd, cancel, log)?;
+            check_cancel(cancel)?;
             activate(&venv, &root.join("venv"))?;
         }
     }
@@ -364,7 +447,8 @@ fn install_with_progress(
         bail!("verification build did not produce firmware");
     }
     finalize_voyager_bin(&bin)?;
-    fs::write(root.join("verified"), MANIFEST)?;
+    check_cancel(cancel)?;
+    crate::config::write_atomic(&root.join("verified"), MANIFEST.as_bytes())?;
     log("Voyager build verified. No firmware has been flashed.".into());
     Ok(firmware)
 }
@@ -435,35 +519,62 @@ fn uv_command(root: &Path) -> Command {
         .env_remove("UV_INSECURE_HOST");
     cmd
 }
+fn preserve_previous(path: &Path) -> Result<Option<PathBuf>> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).context("checking previous managed installation"),
+    }
+    let backup = tempfile::Builder::new()
+        .prefix("previous-")
+        .tempdir_in(path.parent().context("no parent")?)?
+        .keep();
+    let old = backup.join("saved");
+    fs::rename(path, &old)?;
+    Ok(Some(old))
+}
+
 fn activate(from: &Path, to: &Path) -> Result<()> {
-    if to.exists() || fs::symlink_metadata(to).is_ok() {
-        let backup = tempfile::Builder::new()
-            .prefix("previous-")
-            .tempdir_in(to.parent().context("no parent")?)?
-            .keep();
-        let old = backup.join("saved");
-        fs::rename(to, &old)?;
-        if let Err(e) = fs::rename(from, to) {
-            let _ = fs::rename(&old, to);
-            return Err(e.into());
+    let old = preserve_previous(to)?;
+    if let Err(error) = fs::rename(from, to) {
+        if let Some(old) = old {
+            fs::rename(&old, to).with_context(|| {
+                format!(
+                    "activation failed ({error}); previous installation preserved at {}",
+                    old.display()
+                )
+            })?;
         }
-    } else {
-        fs::rename(from, to)?;
+        return Err(error.into());
     }
     Ok(())
 }
+
+struct ToolArchive<'a> {
+    name: &'a str,
+    executable: &'a str,
+    url: &'a str,
+    hash: &'a str,
+}
+
 fn unpack_tool(
     root: &Path,
-    name: &str,
-    executable: &str,
-    url: &str,
-    hash: &str,
+    archive: ToolArchive<'_>,
+    mode: InstallMode,
     cancel: &AtomicBool,
     log: &dyn Fn(String),
 ) -> Result<()> {
+    check_cancel(cancel)?;
+    let ToolArchive {
+        name,
+        executable,
+        url,
+        hash,
+    } = archive;
     let dest = root.join(name);
     let exe = dest.join(executable);
-    if exe.is_file()
+    if !mode.repair()
+        && exe.is_file()
         && Command::new(&exe)
             .arg("--version")
             .output()
@@ -476,26 +587,16 @@ fn unpack_tool(
     let unpack = stage.path().join("unpacked");
     fs::create_dir(&unpack)?;
     log(format!("Downloading {name} (pinned SHA-256)…"));
-    let response = ureq::get(url).timeout(Duration::from_secs(300)).call()?;
-    let mut reader = response.into_reader();
     let mut file = File::create(&archive)?;
-    let mut digest = Sha256::new();
-    let mut total = 0u64;
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        check_cancel(cancel)?;
-        let n = reader.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        total += n as u64;
-        if total > 200 * 1024 * 1024 {
-            bail!("tool archive exceeds size limit");
-        }
-        digest.update(&buffer[..n]);
-        file.write_all(&buffer[..n])?;
-    }
-    if format!("{:x}", digest.finalize()) != hash {
+    let (_, digest) = download_to(
+        &download_agent(),
+        url,
+        &mut file,
+        200 * 1024 * 1024,
+        Duration::from_secs(300),
+        cancel,
+    )?;
+    if digest != hash {
         bail!("{name} digest mismatch");
     }
     drop(file);
@@ -519,6 +620,7 @@ fn unpack_tool(
     {
         bail!("{name} version check failed");
     }
+    check_cancel(cancel)?;
     activate(&unpack, &dest)?;
     Ok(())
 }
@@ -567,25 +669,73 @@ fn install_into(firmware: &Path, cancel: &AtomicBool, log: &dyn Fn(String)) -> R
     Ok(())
 }
 
-fn download(url: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
-    let response = ureq::get(url)
-        .timeout(Duration::from_secs(90))
-        .call()
-        .with_context(|| format!("downloading {url}"))?;
+fn download_agent() -> ureq::Agent {
+    // Limit a stalled connect or individual socket read independently of the
+    // overall archive budget so cancellation need not wait for a long download.
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(10))
+        .timeout_write(Duration::from_secs(10))
+        .build()
+}
+
+fn download_to(
+    agent: &ureq::Agent,
+    url: &str,
+    output: &mut impl Write,
+    max_bytes: u64,
+    budget: Duration,
+    cancel: &AtomicBool,
+) -> Result<(u64, String)> {
+    check_cancel(cancel)?;
+    let started = Instant::now();
+    let response = agent.get(url).set("Accept-Encoding", "identity").call();
+    check_cancel(cancel)?;
+    let response = response.with_context(|| format!("downloading {url}"))?;
+    let expected = response
+        .header("Content-Length")
+        .and_then(|v| v.parse::<u64>().ok());
+    if expected.is_some_and(|size| size > max_bytes) {
+        bail!("archive exceeds download limit");
+    }
     let mut reader = response.into_reader();
-    let mut out = Vec::new();
+    let mut digest = Sha256::new();
+    let mut total = 0u64;
     let mut buffer = [0u8; 64 * 1024];
     loop {
         check_cancel(cancel)?;
-        let count = reader.read(&mut buffer)?;
+        if started.elapsed() > budget {
+            bail!("archive download timed out");
+        }
+        let count = reader.read(&mut buffer);
+        check_cancel(cancel)?;
+        let count = count.context("reading archive download")?;
         if count == 0 {
             break;
         }
-        out.extend_from_slice(&buffer[..count]);
-        if out.len() as u64 > MAX_ARCHIVE_BYTES {
+        total += count as u64;
+        if total > max_bytes {
             bail!("archive exceeds download limit");
         }
+        digest.update(&buffer[..count]);
+        output.write_all(&buffer[..count])?;
     }
+    if expected.is_some_and(|size| size != total) {
+        bail!("archive download incomplete");
+    }
+    Ok((total, format!("{:x}", digest.finalize())))
+}
+
+fn download(url: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    download_to(
+        &download_agent(),
+        url,
+        &mut out,
+        MAX_ARCHIVE_BYTES,
+        Duration::from_secs(90),
+        cancel,
+    )?;
     Ok(out)
 }
 
@@ -662,6 +812,135 @@ fn check_cancel(cancel: &AtomicBool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn managed_source_probe_rejects_missing_critical_file() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(".keyjitsu-managed-qmk"), MANIFEST).unwrap();
+        for rel in REQUIRED_SOURCE_FILES {
+            let path = dir.path().join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"fixture").unwrap();
+        }
+        assert!(verify_source(dir.path()));
+        fs::remove_file(dir.path().join(REQUIRED_SOURCE_FILES[3])).unwrap();
+        assert!(!verify_source(dir.path()));
+    }
+
+    fn local_http_agent() -> ureq::Agent {
+        ureq::AgentBuilder::new()
+            .try_proxy_from_env(false)
+            .timeout_connect(Duration::from_secs(1))
+            .timeout_read(Duration::from_millis(200))
+            .timeout_write(Duration::from_secs(1))
+            .build()
+    }
+
+    fn http_fixture(
+        serve: impl FnOnce(std::net::TcpStream) + Send + 'static,
+    ) -> (String, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let thread = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") && request.len() < 8192 {
+                let mut byte = [0];
+                if stream.read_exact(&mut byte).is_err() {
+                    return;
+                }
+                request.push(byte[0]);
+            }
+            serve(stream);
+        });
+        (format!("http://{address}/archive"), thread)
+    }
+
+    #[test]
+    fn download_rejects_truncated_and_oversized_archives() {
+        let agent = local_http_agent();
+        let cancel = AtomicBool::new(false);
+        for response in [
+            &b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nshort"[..],
+            &b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n"[..],
+        ] {
+            let (url, server) = http_fixture(move |mut stream| {
+                let _ = stream.write_all(response);
+            });
+            let mut out = Vec::new();
+            assert!(
+                download_to(&agent, &url, &mut out, 16, Duration::from_secs(2), &cancel).is_err()
+            );
+            server.join().unwrap();
+        }
+        let (url, server) = http_fixture(|mut stream| {
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc")
+                .unwrap();
+        });
+        let mut out = Vec::new();
+        let (size, digest) =
+            download_to(&agent, &url, &mut out, 16, Duration::from_secs(2), &cancel).unwrap();
+        server.join().unwrap();
+        assert_eq!(size, 3);
+        assert_eq!(out, b"abc");
+        assert_eq!(digest, format!("{:x}", Sha256::digest(b"abc")));
+    }
+
+    #[test]
+    fn cancel_during_stalled_download_releases_worker() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let (url, server) = http_fixture(move |mut stream| {
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 32\r\nConnection: close\r\n\r\na")
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(40));
+            flag.store(true, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(300));
+        });
+        let start = Instant::now();
+        let error = download_to(
+            &local_http_agent(),
+            &url,
+            &mut Vec::new(),
+            64,
+            Duration::from_secs(3),
+            &cancel,
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "canceled");
+        assert!(start.elapsed() < Duration::from_secs(2));
+        server.join().unwrap();
+        let error = install(InstallMode::Repair, &cancel, &|_| {}).unwrap_err();
+        assert_eq!(error.to_string(), "canceled");
+    }
+
+    #[test]
+    fn activation_preserves_previous_installation() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("firmware");
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("marker"), b"previous").unwrap();
+        let replacement = dir.path().join("replacement");
+        fs::create_dir(&replacement).unwrap();
+        fs::write(replacement.join("marker"), b"new").unwrap();
+        activate(&replacement, &old).unwrap();
+        assert_eq!(fs::read(old.join("marker")).unwrap(), b"new");
+        let saved = fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().starts_with("previous-"))
+            .unwrap()
+            .path();
+        assert_eq!(fs::read(saved.join("saved/marker")).unwrap(), b"previous");
+    }
 
     #[test]
     fn voyager_suffix_matches_dfu_util_fixture_and_is_idempotent() {

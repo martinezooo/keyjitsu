@@ -152,12 +152,20 @@ pub(crate) fn build_tool_path(managed: bool) -> std::ffi::OsString {
 
 /// Preserve explicitly configured and existing QMK installations. Only
 /// app-owned downloaded sources are tied to the pinned managed revision.
+fn usable_qmk_source(path: &Path) -> bool {
+    if crate::managed_qmk::owns_source(path) || path.join(".keyjitsu-managed-qmk").exists() {
+        crate::managed_qmk::verify_source(path)
+    } else {
+        is_qmk_tree(path)
+    }
+}
+
 pub fn detect_env() -> BuildEnv {
     let cfg = crate::config::load();
     let explicit = cfg
         .qmk_firmware_dir
         .map(PathBuf::from)
-        .filter(|p| is_qmk_tree(p));
+        .filter(|p| usable_qmk_source(p));
     let managed = crate::managed_qmk::firmware_dir()
         .ok()
         .filter(|p| crate::managed_qmk::verify_source(p));
@@ -170,7 +178,7 @@ pub fn detect_env() -> BuildEnv {
     let msys_ready = crate::windows_qmk::probe().is_some();
     let system_qmk = system_tool_path("qmk").is_some() || msys_ready;
     let system_arm = system_tool_path("arm-none-eabi-gcc").is_some() || msys_ready;
-    let legacy = candidates.into_iter().find(|p| is_qmk_tree(p));
+    let legacy = candidates.into_iter().find(|p| usable_qmk_source(p));
     let firmware_dir = if system_qmk && system_arm {
         explicit.clone()
     } else {
@@ -293,6 +301,11 @@ pub fn build(spec: &BuildSpec, cancel: &Arc<AtomicBool>, log: &dyn Fn(String)) -
     } else {
         None
     };
+
+    if managed && (!crate::managed_qmk::verify_source(&firmware) || !crate::managed_qmk::verified())
+    {
+        bail!("Managed firmware environment needs repair. Run setup again.");
+    }
 
     log(format!(
         "Fetching generated source for revision {revision}…"
@@ -794,6 +807,9 @@ pub(crate) fn run_streamed(
     cancel: &AtomicBool,
     log: &dyn Fn(String),
 ) -> Result<()> {
+    if cancel.load(Ordering::SeqCst) {
+        bail!("canceled");
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -911,6 +927,43 @@ mod tests {
         assert!(!env(true, true, None, false, true).is_ready());
         assert!(!env(true, true, Some(PathBuf::from("/qmk")), true, false).is_ready());
         assert!(env(true, true, Some(PathBuf::from("/qmk")), true, true).is_ready());
+    }
+
+    #[test]
+    fn incomplete_managed_snapshot_cannot_fall_back_to_legacy() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("keyboards/zsa/voyager")).unwrap();
+        std::fs::write(dir.path().join("Makefile"), b"fixture").unwrap();
+        assert!(super::usable_qmk_source(dir.path()));
+        std::fs::write(dir.path().join(".keyjitsu-managed-qmk"), b"damaged").unwrap();
+        assert!(!super::usable_qmk_source(dir.path()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancellation_stops_spawned_compiler_group() {
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+        use std::time::{Duration, Instant};
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let thread = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.args(["-c", "sleep 30 & wait"]);
+        let start = Instant::now();
+        assert_eq!(
+            super::run_streamed(&mut cmd, &cancel, &|_| {})
+                .unwrap_err()
+                .to_string(),
+            "canceled"
+        );
+        assert!(start.elapsed() < Duration::from_secs(3));
+        thread.join().unwrap();
     }
 
     #[test]

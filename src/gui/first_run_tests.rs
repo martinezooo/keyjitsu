@@ -213,6 +213,46 @@ fn first_run_installs_qmk_from_welcome() {
         .expect("firmware setup must be available directly on the welcome page");
     assert!(find_text(&output, ui.screen, "Continue with limited functionality").is_some());
     println!("Setup button reachable directly on welcome page at {setup:?}");
+    // Exercise a real cancel during the source download, then retry via
+    // the same visible button. No system settings or real device change.
+    output = ui.click(setup);
+    let cancel_deadline = Instant::now() + Duration::from_secs(15);
+    while !ui.app.setup_log.contains("Downloading QMK firmware25")
+        && ui.app.setup_busy
+        && Instant::now() < cancel_deadline
+    {
+        std::thread::sleep(Duration::from_millis(25));
+        output = ui.settle();
+    }
+    assert!(ui.app.setup_busy && ui.app.setup_log.contains("Downloading QMK firmware25"));
+    let cancel = find_text(&output, ui.screen, "Cancel setup").expect("cancel button visible");
+    let canceled_at = Instant::now();
+    ui.click(cancel);
+    let deadline = canceled_at + Duration::from_secs(20);
+    while ui.app.setup_busy && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        ui.settle();
+    }
+    assert!(
+        !ui.app.setup_busy && ui.app.setup_cancelled,
+        "{:?}",
+        ui.app.setup_result
+    );
+    assert!(!ui.app.env.is_ready());
+    let root = home.join(".keyjitsu-qmk/v1");
+    assert!(!root.join("verified").exists());
+    assert!(!root.join("firmware").exists());
+    assert!(!std::fs::read_dir(&root)
+        .unwrap()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with("sources-")));
+    output = ui.settle();
+    assert!(find_text(&output, ui.screen, "Setup canceled. Resume when ready.").is_some());
+    let setup = find_text(&output, ui.screen, "Set up Keyjitsu").expect("retry action visible");
+    println!(
+        "GUI_SETUP_CANCEL_PASS elapsed={:.2}s",
+        canceled_at.elapsed().as_secs_f32()
+    );
     let start = Instant::now();
     output = ui.click(setup);
     assert!(
@@ -665,4 +705,29 @@ fn recovered_firmware_build_preserves_identity() {
         start.elapsed().as_secs_f32(),
         std::fs::metadata(bin).unwrap().len()
     );
+}
+
+/// A dropped setup worker must not leave the application stuck in its busy
+/// state. The user can retry with the ordinary setup button.
+#[test]
+#[ignore = "GUI integration; requires an empty disposable HOME"]
+fn setup_worker_disconnect_recovers_ui() {
+    disposable_home();
+    let mut ui = Harness::new(no_device());
+    let (tx, rx) = std::sync::mpsc::channel::<crate::managed_qmk::SetupMsg>();
+    ui.app.setup_busy = true;
+    ui.app.setup_rx = Some(rx);
+    drop(tx);
+    let output = ui.settle();
+    assert!(!ui.app.setup_busy);
+    assert!(ui.app.setup_rx.is_none());
+    assert!(matches!(ui.app.setup_result, Some(Err(_))));
+    assert!(find_text(&output, ui.screen, "Set up Keyjitsu").is_some());
+    assert!(find_text(
+        &output,
+        ui.screen,
+        "Setup incomplete. Retry or continue with limited functionality."
+    )
+    .is_some());
+    println!("SETUP_WORKER_DISCONNECT_PASS");
 }
