@@ -111,10 +111,8 @@ fn log_visible(output: &egui::FullOutput, screen: Rect, stage: &str) {
     }
 }
 
-#[test]
-#[ignore = "network/device integration; run explicitly in an empty disposable HOME"]
-fn first_run_installs_qmk_from_real_settings_button() {
-    // Refuse to run on a normal home directory or with existing user data.
+fn qa_home() -> std::path::PathBuf {
+    // Refuse to run on a real user home directory.
     let home = directories::UserDirs::new()
         .unwrap()
         .home_dir()
@@ -127,9 +125,49 @@ fn first_run_installs_qmk_from_real_settings_button() {
         .to_string_lossy()
         .starts_with("keyjitsu-first-run-test."));
     assert!(home.join(".qa-disposable").is_file());
+    home
+}
+
+fn disposable_home() -> std::path::PathBuf {
+    let home = qa_home();
     assert!(!crate::oryx_api::cache_dir().unwrap().exists());
     assert!(!home.join(".keyjitsu-qmk").exists());
     assert!(!home.join(".keyjitsu").exists());
+    home
+}
+
+fn no_device() -> Option<String> {
+    Some("__keyjitsu_qa_no_device__".into())
+}
+
+#[test]
+#[ignore = "integration test; run explicitly in an empty disposable HOME"]
+fn first_run_skip_is_persistent() {
+    let home = disposable_home();
+    let mut ui = Harness::new(no_device());
+    ui.screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(980.0, 600.0));
+    assert!(ui.app.show_welcome);
+    assert!(config::load_checked().unwrap().first_run_pending);
+    let output = ui.settle();
+    log_visible(&output, ui.screen, "FIRST RUN AT MINIMUM WINDOW SIZE");
+    assert!(find_text(&output, ui.screen, "Welcome to Keyjitsu").is_some());
+    let skip = find_text(&output, ui.screen, "Skip for now")
+        .expect("skip must be visible at minimum window size");
+    ui.click(skip);
+    assert!(!ui.app.show_welcome);
+    assert!(!ui.app.setup_busy);
+    assert!(!config::load_checked().unwrap().first_run_pending);
+    assert!(!home.join(".keyjitsu-qmk").exists());
+    drop(ui);
+
+    verify_restart(false);
+    println!("FIRST_RUN_SKIP_PASS");
+}
+
+#[test]
+#[ignore = "network/device integration; run explicitly in an empty disposable HOME"]
+fn first_run_installs_qmk_from_welcome() {
+    let home = disposable_home();
     assert!(crate::managed_qmk::supported());
     assert!(localbuild::system_tool_path("qmk").is_none());
     assert!(localbuild::system_tool_path("arm-none-eabi-gcc").is_none());
@@ -143,6 +181,7 @@ fn first_run_installs_qmk_from_real_settings_button() {
             .unwrap_or_else(|| "__keyjitsu_qa_no_device__".into()),
     ));
     assert!(matches!(ui.app.tab, Tab::Live));
+    assert!(ui.app.show_welcome);
     assert!(!ui.app.env.is_ready());
     assert!(!ui.app.setup_busy);
     assert!(!ui.app.env.qmk_cli && !ui.app.env.arm_gcc);
@@ -169,29 +208,14 @@ fn first_run_installs_qmk_from_real_settings_button() {
         !home.join(".keyjitsu-qmk").exists(),
         "first launch must not download tools"
     );
-    let settings = visible_text(&output, ui.screen)
-        .into_iter()
-        .find(|(label, _)| label.ends_with("  Settings"))
-        .expect("Settings navigation must be visible")
-        .1
-        .center();
-    println!("Click Settings at {settings:?}");
-    output = ui.click(settings);
-    assert!(
-        matches!(ui.app.tab, Tab::Tools),
-        "Settings click did not navigate"
-    );
-    log_visible(&output, ui.screen, "SETTINGS INITIAL VIEW");
-    let mut setup = find_text(&output, ui.screen, "Set up build environment");
-    let mut scrolls = 0;
-    while setup.is_none() && scrolls < 6 {
-        output = ui.scroll();
-        scrolls += 1;
-        setup = find_text(&output, ui.screen, "Set up build environment");
+    assert!(find_text(&output, ui.screen, "Welcome to Keyjitsu").is_some());
+    if connected_serial.is_some() {
+        assert!(find_text(&output, ui.screen, "Voyager connected").is_some());
     }
-    let setup = setup.expect("QMK setup button must be reachable");
-    println!("Setup button reachable after {scrolls} scroll(s), at {setup:?}");
-    log_visible(&output, ui.screen, "SETUP ACTION");
+    let setup = find_text(&output, ui.screen, "Set up firmware tools")
+        .expect("firmware setup must be available directly on the welcome page");
+    assert!(find_text(&output, ui.screen, "Skip for now").is_some());
+    println!("Setup button reachable directly on welcome page at {setup:?}");
     let start = Instant::now();
     output = ui.click(setup);
     assert!(
@@ -199,6 +223,8 @@ fn first_run_installs_qmk_from_real_settings_button() {
         "clicking the actual setup widget must launch the worker"
     );
     assert!(ui.app.setup_rx.is_some());
+    assert!(find_text(&output, ui.screen, "Cancel setup").is_some());
+    assert!(find_text(&output, ui.screen, "Skip for now").is_none());
     log_visible(&output, ui.screen, "SETUP RUNNING");
     let deadline = start + Duration::from_secs(180);
     let mut last_line = String::new();
@@ -234,14 +260,81 @@ fn first_run_installs_qmk_from_real_settings_button() {
         std::fs::metadata(&bin).unwrap().len()
     );
 
-    // Settings must show completion on the very next rendered frame.
     output = ui.settle();
     log_visible(&output, ui.screen, "SETUP COMPLETE");
-    assert!(
-        find_text(&output, ui.screen, "Ready").is_some()
-            || visible_text(&output, ui.screen)
-                .iter()
-                .any(|(s, _)| s.contains("Tools and source verified"))
-    );
+    assert!(find_text(&output, ui.screen, "Firmware tools ready").is_some());
+    let next = find_text(&output, ui.screen, "Continue to Keyjitsu")
+        .expect("successful setup must provide a clear next action");
+    ui.click(next);
+    assert!(!ui.app.show_welcome);
+    assert!(!config::load_checked().unwrap().first_run_pending);
+    drop(ui);
+
+    verify_restart(true);
     println!("FIRST_RUN_GUI_PASS");
+}
+
+/// A new process is a real application restart. Re-creating a HID worker on
+/// a different thread within the same process can reuse IOKit's stale HID
+/// run loop (observed on macOS with a physically connected keyboard).
+fn verify_restart(ready: bool) {
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "gui::first_run_tests::first_run_restart_check",
+            "--nocapture",
+        ])
+        .env("KEYJITSU_QA_EXPECT_READY", if ready { "1" } else { "0" })
+        .env_remove("KEYJITSU_QA_SERIAL")
+        .status()
+        .expect("start fresh application process");
+    assert!(status.success(), "restart check failed: {status}");
+}
+
+#[test]
+#[ignore = "child process of first-run integration tests; requires a disposable HOME"]
+fn first_run_restart_check() {
+    let home = qa_home();
+    let ready =
+        std::env::var("KEYJITSU_QA_EXPECT_READY").expect("set expected environment readiness");
+    assert!(matches!(ready.as_str(), "0" | "1"));
+    let ready = ready == "1";
+    assert!(!config::load_checked().unwrap().first_run_pending);
+    let mut ui = Harness::new(no_device());
+    assert!(
+        !ui.app.show_welcome,
+        "onboarding dismissal must persist on restart"
+    );
+    let output = ui.settle();
+    assert!(find_text(&output, ui.screen, "Welcome to Keyjitsu").is_none());
+    assert_eq!(ui.app.env.is_ready(), ready);
+    assert!(!ui.app.setup_busy);
+    if ready {
+        assert!(ui.app.env.managed && ui.app.env.verified);
+        assert!(home.join(".keyjitsu-qmk/v1/verified").is_file());
+    } else {
+        let settings = visible_text(&output, ui.screen)
+            .into_iter()
+            .find(|(label, _)| label.ends_with("  Settings"))
+            .expect("Settings navigation must be visible")
+            .1
+            .center();
+        let mut output = ui.click(settings);
+        assert!(matches!(ui.app.tab, Tab::Tools));
+        let mut setup = find_text(&output, ui.screen, "Set up build environment");
+        for _ in 0..6 {
+            if setup.is_some() {
+                break;
+            }
+            output = ui.scroll();
+            setup = find_text(&output, ui.screen, "Set up build environment");
+        }
+        assert!(
+            setup.is_some(),
+            "skipping must not remove access to setup in Settings"
+        );
+        assert!(!home.join(".keyjitsu-qmk").exists());
+    }
+    println!("FIRST_RUN_RESTART_PASS ready={ready}");
 }

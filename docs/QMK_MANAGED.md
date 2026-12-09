@@ -1,6 +1,6 @@
 # Managed Voyager build environment
 
-The managed source setup supports Apple Silicon macOS, x86_64 Linux and x86_64 Windows. macOS has been tested end to end; Linux and Windows need platform smoke tests. Existing QMK installations remain supported.
+The managed source setup supports Apple Silicon macOS, x86_64 Linux and x86_64 Windows. macOS has been tested end to end; Linux and Windows installation and compilation smoke tests pass on GitHub Actions runners. Hardware flashing on Linux and Windows remains unverified. Existing QMK installations remain supported.
 
 ## Windows
 
@@ -10,7 +10,7 @@ The default QMK MSYS installation path and common Program Files locations are de
 
 ## macOS and Linux
 
-Select **Set up build environment** under Settings → Firmware build, or run `keyjitsu setup-qmk`. The app downloads only what is needed and reuses an existing working environment. `keyjitsu setup-qmk --managed` provisions private tools even if system tools are available. GNU make must be available (Apple Command Line Tools on macOS).
+Choose **Set up firmware tools** on first launch, or select **Set up build environment** under Settings → Firmware build, or run `keyjitsu setup-qmk`. The app downloads only what is needed and reuses an existing working environment. `keyjitsu setup-qmk --managed` provisions private tools even if system tools are available. GNU make must be available (Apple Command Line Tools on macOS).
 
 The ZSA firmware25 root and five dependencies (ChibiOS, ChibiOS-Contrib, LUFA, printf, and ZSA modules) are pinned by commit and SHA-256. The six archives total 71,390,983 bytes, and the extracted source tree is approximately 450 MiB, versus 1.9 GiB for the tested full Git checkout. Other QMK submodules and Git history are not needed for this Voyager target.
 
@@ -21,3 +21,9 @@ The app owns ~/.keyjitsu-qmk/v1 (under the user profile on Windows). It does not
 Setup builds the default Voyager firmware to verify the environment. It never flashes the keyboard. Local layout builds reuse the verified environment; managed archives use QMK's SKIP_GIT=yes option. Keyjitsu writes and validates the standard Voyager DFU suffix itself; managed compilation does not need a separate dfu-util installation.
 
 A clean-home end-to-end installation was tested on macOS arm64, followed by a second setup (no downloads) and an actual Keyjitsu build-local using generated Oryx source. The complete private environment occupied about 1.5 GiB, including the compiler, Python and caches. This is compilation verification, not hardware flash validation.
+
+## First-run checks
+
+New data directories show the welcome page. Skipping and completing setup are both saved; existing configurations without the first-run field do not show onboarding after an update. Firmware tools are not downloaded and the keyboard is never flashed as part of first launch. Setup requires an explicit action.
+
+The ignored egui integration tests in src/gui/first_run_tests.rs exercise the real rendered text and input handling. Run each test in its own empty disposable home directory, with a marker named .qa-disposable and KEYJITSU_QA_HOME set to that directory. The installation test requires QMK and ARM GCC to be absent from the system tool search paths, and downloads the pinned toolchain. Optionally select a physical Voyager with KEYJITSU_QA_SERIAL; otherwise tests avoid acquiring a connected device. The skip test checks the minimum window size, persistence across restart, and access to the setup action from Settings. These tests do not flash firmware.

@@ -8,6 +8,7 @@ mod first_run_tests;
 mod fx;
 mod heatmap_page;
 mod live;
+mod onboarding;
 mod peek;
 mod profiles;
 mod rgb_anim;
@@ -334,6 +335,8 @@ struct App {
     build_cancel: Arc<AtomicBool>,
     setup_rx: Option<Receiver<crate::managed_qmk::SetupMsg>>,
     setup_busy: bool,
+    setup_stage: crate::managed_qmk::SetupStage,
+    show_welcome: bool,
     setup_log: String,
     setup_result: Option<Result<String, String>>,
     setup_cancel: Arc<AtomicBool>,
@@ -1012,6 +1015,8 @@ impl App {
             build_cancel: Arc::new(AtomicBool::new(false)),
             setup_rx: None,
             setup_busy: false,
+            setup_stage: crate::managed_qmk::SetupStage::Preparing,
+            show_welcome: cfg.first_run_pending,
             setup_log: String::new(),
             setup_result: None,
             setup_cancel: Arc::new(AtomicBool::new(false)),
@@ -1677,6 +1682,18 @@ impl App {
                 });
         }
 
+        self.poll_managed_setup();
+        if self.show_welcome {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(pal::SURFACE))
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("first_run")
+                        .show(ui, |ui| self.ui_welcome(ui));
+                });
+            return;
+        }
+
         // Navigation lives in a left sidebar (not a top header): vertical space
         // is the scarce direction - this keeps keyboard + inspector fully
         // visible without scrolling. The active tab expands its sub-items
@@ -1920,7 +1937,6 @@ impl App {
         });
 
         self.ui_picker(ctx);
-        self.poll_managed_setup();
         self.ui_build_modal(ctx);
 
         // The sidebar lock pins the real overlay. Otherwise normal per-layer

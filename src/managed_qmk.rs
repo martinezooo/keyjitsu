@@ -82,7 +82,29 @@ const ARCHIVES: &[Archive] = &[
     },
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupStage {
+    Preparing,
+    Sources,
+    Compiler,
+    Python,
+    Verify,
+}
+
+impl SetupStage {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Preparing => "Checking existing build tools…",
+            Self::Sources => "Preparing Voyager firmware sources…",
+            Self::Compiler => "Installing the ARM compiler…",
+            Self::Python => "Installing Python and QMK tools…",
+            Self::Verify => "Verifying with a local firmware build…",
+        }
+    }
+}
+
 pub enum SetupMsg {
+    Stage(SetupStage),
     Log(String),
     Ready(PathBuf),
     Failed(String),
@@ -183,7 +205,11 @@ pub fn spawn_setup(cancel: Arc<AtomicBool>, ctx: egui::Context) -> Receiver<Setu
             let _ = tx.send(SetupMsg::Log(line));
             ctx.request_repaint();
         };
-        match install(false, &cancel, &log) {
+        let stage = |stage| {
+            let _ = tx.send(SetupMsg::Stage(stage));
+            ctx.request_repaint();
+        };
+        match install_with_progress(false, &cancel, &log, &stage) {
             Ok(path) => {
                 let _ = tx.send(SetupMsg::Ready(path));
             }
@@ -197,6 +223,16 @@ pub fn spawn_setup(cancel: Arc<AtomicBool>, ctx: egui::Context) -> Receiver<Setu
 }
 
 pub fn install(force: bool, cancel: &AtomicBool, log: &dyn Fn(String)) -> Result<PathBuf> {
+    install_with_progress(force, cancel, log, &|_| {})
+}
+
+fn install_with_progress(
+    force: bool,
+    cancel: &AtomicBool,
+    log: &dyn Fn(String),
+    stage: &dyn Fn(SetupStage),
+) -> Result<PathBuf> {
+    stage(SetupStage::Preparing);
     if !supported() {
         bail!("Managed setup supports Apple Silicon macOS, x86_64 Linux and Windows x86_64 with QMK MSYS.");
     }
@@ -216,6 +252,7 @@ pub fn install(force: bool, cancel: &AtomicBool, log: &dyn Fn(String)) -> Result
     let root = root_dir()?;
     let firmware = firmware_dir()?;
     let _ = fs::remove_file(root.join("verified"));
+    stage(SetupStage::Sources);
     if !verify_source(&firmware) {
         let stage = tempfile::Builder::new()
             .prefix("sources-")
@@ -229,6 +266,7 @@ pub fn install(force: bool, cancel: &AtomicBool, log: &dyn Fn(String)) -> Result
     if !cfg!(target_os = "windows")
         && (force || crate::localbuild::system_tool_path("arm-none-eabi-gcc").is_none())
     {
+        stage(SetupStage::Compiler);
         let (host, hash) = if cfg!(target_os = "macos") {
             (
                 "darwin-arm64",
@@ -254,6 +292,7 @@ pub fn install(force: bool, cancel: &AtomicBool, log: &dyn Fn(String)) -> Result
     if !cfg!(target_os = "windows")
         && (force || crate::localbuild::system_tool_path("qmk").is_none())
     {
+        stage(SetupStage::Python);
         let (host, hash) = if cfg!(target_os = "macos") {
             (
                 "aarch64-apple-darwin",
@@ -313,6 +352,7 @@ pub fn install(force: bool, cancel: &AtomicBool, log: &dyn Fn(String)) -> Result
         }
     }
     check_cancel(cancel)?;
+    stage(SetupStage::Verify);
     log("Verifying environment with a local Voyager firmware build (no flashing)…".into());
     let mut cmd = crate::localbuild::compile_command(&firmware, "default", true)?;
     let bin = firmware.join("zsa_voyager_default.bin");

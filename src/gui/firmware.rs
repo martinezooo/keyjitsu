@@ -371,7 +371,7 @@ impl App {
                 missing.push("qmk_firmware tree");
             }
             return Some(format!(
-                "Local QMK toolchain incomplete (missing: {}). See Settings → Local build.",
+                "Local QMK toolchain incomplete (missing: {}). See Settings → Firmware build.",
                 missing.join(", ")
             ));
         }
@@ -575,57 +575,8 @@ impl App {
             egui::CollapsingHeader::new(RichText::new("Managed setup").color(pal::AMBER))
                 .default_open(true)
                 .show(ui, |ui| {
-                    if cfg!(target_os = "windows") {
-                        ui.label("Install QMK MSYS once, then Keyjitsu downloads only the Voyager sources and verifies compilation. No terminal commands or flashing.");
-                    } else {
-                        ui.label("One-time setup: download lightweight Voyager sources and any missing build tools. No sudo, system PATH changes or flashing.");
-                    }
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(
-                                crate::managed_qmk::supported() && (!cfg!(target_os = "windows") || self.env.msys_ready) && !self.setup_busy && !self.build_busy && !self.flash_in_progress(),
-                                egui::Button::new("Set up build environment"),
-                            )
-                            .clicked()
-                        {
-                            self.start_managed_setup();
-                        }
-                        if self.setup_busy {
-                            ui.spinner();
-                            if ui.button("Cancel").clicked() {
-                                self.setup_cancel.store(true, Ordering::SeqCst);
-                            }
-                        }
-                        if ui.button("↻ Recheck").clicked() && !self.setup_busy {
-                            self.env = localbuild::detect_env();
-                        }
-                    });
-                    if !crate::managed_qmk::supported() {
-                        ui.weak("Automatic setup is not available on this platform. An existing QMK installation can still be used.");
-                        ui.hyperlink_to("Manual QMK installation guide", "https://docs.qmk.fm/newbs_getting_started");
-                    } else if cfg!(target_os = "windows") && !self.env.msys_ready {
-                        ui.hyperlink_to("Install QMK MSYS (official installer)", "https://msys.qmk.fm/");
-                        ui.weak("After installation, select Recheck. A separate qmk setup is not required.");
-                    } else if !self.env.make {
-                        ui.colored_label(pal::AMBER, "GNU make is required (Apple Command Line Tools on macOS).");
-                        #[cfg(target_os = "macos")]
-                        if ui.button("Install Apple Command Line Tools…").clicked() {
-                            if let Err(e) = std::process::Command::new("/usr/bin/xcode-select").arg("--install").spawn() {
-                                self.setup_result = Some(Err(format!("Could not start Apple installer: {e}")));
-                            }
-                        }
-                    }
-                    if let Some(result) = &self.setup_result {
-                        match result {
-                            Ok(message) => { ui.colored_label(pal::GREEN, message); }
-                            Err(message) => { ui.colored_label(pal::RED, message); }
-                        }
-                    }
-                    if !self.setup_log.is_empty() {
-                        egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
-                            ui.label(RichText::new(&self.setup_log).monospace().size(11.0).color(pal::TEXT_MUTED));
-                        });
-                    }
+                    ui.label("Install only the missing tools and Voyager sources. No terminal setup or flashing.");
+                    self.ui_managed_setup(ui, "Set up build environment");
                 });
             return;
         }
@@ -768,11 +719,108 @@ impl App {
         ui.weak("To flash: keyjitsu waits for the bootloader - press the Voyager's reset button when prompted, and don't unplug it while it writes.");
     }
 
+    /// One setup flow shared by onboarding and Settings.
+    pub(super) fn ui_managed_setup(&mut self, ui: &mut egui::Ui, action: &str) {
+        if self.setup_busy {
+            let cancelling = self.setup_cancel.load(Ordering::SeqCst);
+            ui.horizontal_wrapped(|ui| {
+                ui.spinner();
+                ui.label(if cancelling {
+                    "Cancelling setup…"
+                } else {
+                    self.setup_stage.label()
+                });
+                if ui
+                    .add_enabled(!cancelling, egui::Button::new("Cancel setup"))
+                    .clicked()
+                {
+                    self.setup_cancel.store(true, Ordering::SeqCst);
+                }
+            });
+        } else {
+            let supported = crate::managed_qmk::supported();
+            let prerequisites = if cfg!(target_os = "windows") {
+                self.env.msys_ready
+            } else {
+                self.env.make
+            };
+            if !supported {
+                ui.label("Automatic setup is not available on this platform. An existing QMK installation can still be used.");
+                ui.hyperlink_to(
+                    "Manual QMK installation guide",
+                    "https://docs.qmk.fm/newbs_getting_started",
+                );
+            } else if cfg!(target_os = "windows") && !prerequisites {
+                ui.label("Install QMK MSYS once using its official installer. Then Keyjitsu prepares the Voyager sources.");
+                ui.hyperlink_to("Get QMK MSYS", "https://msys.qmk.fm/");
+            } else if !prerequisites {
+                #[cfg(target_os = "macos")]
+                {
+                    ui.label("Apple Command Line Tools are needed for local compilation.");
+                    if ui.button("Install Apple Command Line Tools…").clicked() {
+                        if let Err(e) = std::process::Command::new("/usr/bin/xcode-select")
+                            .arg("--install")
+                            .spawn()
+                        {
+                            self.setup_result =
+                                Some(Err(format!("Could not start Apple installer: {e}")));
+                        }
+                    }
+                }
+                #[cfg(not(target_os = "macos"))]
+                ui.label("Install GNU make using your system's package manager, then recheck.");
+            }
+            ui.horizontal_wrapped(|ui| {
+                let allowed =
+                    supported && prerequisites && !self.build_busy && !self.flash_in_progress();
+                if ui
+                    .add_enabled(
+                        allowed,
+                        egui::Button::new(RichText::new(action).color(Color32::WHITE))
+                            .fill(pal::VIOLET),
+                    )
+                    .clicked()
+                {
+                    self.start_managed_setup();
+                }
+                if ui.button("Recheck").clicked() {
+                    self.env = localbuild::detect_env();
+                }
+            });
+            if let Some(Err(message)) = &self.setup_result {
+                ui.colored_label(
+                    pal::AMBER,
+                    "Setup did not finish. You can retry or continue without firmware tools.",
+                );
+                ui.label(message);
+            }
+        }
+
+        if !self.setup_log.is_empty() {
+            egui::CollapsingHeader::new("Installation details")
+                .default_open(false)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(120.0)
+                        .stick_to_bottom(true)
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(&self.setup_log)
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(pal::TEXT_MUTED),
+                            );
+                        });
+                });
+        }
+    }
+
     fn start_managed_setup(&mut self) {
         if self.setup_busy || self.build_busy || self.flash_in_progress() {
             return;
         }
         self.setup_busy = true;
+        self.setup_stage = crate::managed_qmk::SetupStage::Preparing;
         self.setup_log.clear();
         self.setup_result = None;
         self.setup_cancel = Arc::new(AtomicBool::new(false));
@@ -790,6 +838,7 @@ impl App {
             .unwrap_or_default();
         for message in messages {
             match message {
+                crate::managed_qmk::SetupMsg::Stage(stage) => self.setup_stage = stage,
                 crate::managed_qmk::SetupMsg::Log(line) => {
                     self.setup_log.push_str(&line);
                     self.setup_log.push('\n');
