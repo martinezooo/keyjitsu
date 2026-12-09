@@ -293,11 +293,7 @@ impl App {
 
     pub(super) fn ui_peek_page(&mut self, ui: &mut egui::Ui) {
         centered_page(ui, PAGE_MAX_WIDTH, |ui| {
-            page_header(
-                ui,
-                "Minimap",
-                "Configure the real click-through overlay. Choose Global or a layer in the sidebar.",
-            );
+            page_header(ui, "Minimap", "Global or per-layer overlay.");
 
             ui.horizontal(|ui| {
                 let scope = if self.minimap_edit_global {
@@ -316,7 +312,7 @@ impl App {
                         .color(pal::TEXT_MUTED),
                 );
                 if self.minimap_global_enabled && !self.minimap_edit_global {
-                    ui.weak("This layer is stored, but Global is what appears on screen.");
+                    ui.weak("Global settings are active.");
                 }
             });
             ui.add_space(8.0);

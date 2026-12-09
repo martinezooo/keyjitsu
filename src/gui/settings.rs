@@ -2,35 +2,69 @@
 
 use super::*;
 
+#[cfg(target_os = "macos")]
+fn update_install_blocker(setup: bool, build: bool, flash: bool) -> Option<&'static str> {
+    if flash {
+        Some("Finish flashing firmware before updating.")
+    } else if build {
+        Some("Finish building firmware before updating.")
+    } else if setup {
+        Some("Finish firmware setup before updating.")
+    } else {
+        None
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod updater_tests {
+    use super::update_install_blocker;
+
+    #[test]
+    fn update_install_requires_idle_firmware_operations() {
+        for setup in [false, true] {
+            for build in [false, true] {
+                for flash in [false, true] {
+                    assert_eq!(
+                        update_install_blocker(setup, build, flash).is_some(),
+                        setup || build || flash
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            update_install_blocker(true, true, true),
+            Some("Finish flashing firmware before updating.")
+        );
+    }
+}
+
 impl App {
     pub(super) fn ui_tools(&mut self, ui: &mut egui::Ui) {
         centered_page(ui, PAGE_MAX_WIDTH, |ui| {
-            page_header(
-                ui,
-                "Settings",
-                "Firmware, guard, profiles and app housekeeping.",
-            );
+            page_header(ui, "Settings", "");
 
-            let backup_pill = if self.migration_restart_ready {
-                ("Ready to restore".to_string(), pal::AMBER)
-            } else if let Some((ok, _)) = &self.migration_status {
-                if *ok {
-                    ("Last action succeeded".to_string(), pal::GREEN)
-                } else {
-                    ("Needs attention".to_string(), pal::RED)
-                }
+            let fw_pill = if self.setup_busy {
+                ("Installing…".to_string(), pal::AMBER)
+            } else if self.build_busy {
+                ("Building…".to_string(), pal::AMBER)
+            } else if self.env.is_ready() {
+                ("Tools ready".to_string(), pal::GREEN)
             } else {
-                ("Portable ZIP".to_string(), pal::TEXT_DIM)
+                ("Setup required".to_string(), pal::AMBER)
             };
             tool_card(
                 ui,
-                "⤓",
-                "Portable backup",
-                "Back up all portable Keyjitsu data, or restore it on this or another computer.",
-                Some(backup_pill),
+                "⚙",
+                "Firmware build",
+                "",
+                Some(fw_pill),
                 self,
-                |ui, app| app.ui_portable_backup(ui),
+                |ui, app| app.ui_localbuild(ui),
             );
+
+            tool_card(ui, "🚀", "Application", "", None, self, |ui, app| {
+                app.ui_app_card(ui)
+            });
 
             let profile_pill = match list_profiles() {
                 Ok(saved) => match self.active_profile.as_deref() {
@@ -51,84 +85,46 @@ impl App {
                 ui,
                 "💾",
                 "Saved firmware layouts",
-                "Keep named firmware targets that you can return to later.",
+                "",
                 Some(profile_pill),
                 self,
                 |ui, app| app.ui_saved_layouts(ui),
             );
 
-            let fw_pill = if self.env.is_ready() {
-                ("Ready".to_string(), pal::GREEN)
+            let backup_pill = if self.migration_restart_ready {
+                ("Ready to restore".to_string(), pal::AMBER)
+            } else if let Some((ok, _)) = &self.migration_status {
+                if *ok {
+                    ("Last action succeeded".to_string(), pal::GREEN)
+                } else {
+                    ("Needs attention".to_string(), pal::RED)
+                }
             } else {
-                ("Setup required".to_string(), pal::AMBER)
+                ("Portable ZIP".to_string(), pal::TEXT_DIM)
             };
             tool_card(
                 ui,
-                "⚙",
-                "Firmware build",
-                "Remap keys and compile firmware 100% locally with QMK - no login, no cloud.",
-                Some(fw_pill),
+                "⤓",
+                "Portable backup",
+                "",
+                Some(backup_pill),
                 self,
-                |ui, app| app.ui_localbuild(ui),
+                |ui, app| app.ui_portable_backup(ui),
             );
 
             #[cfg(target_os = "macos")]
             {
-                let guard_pill = if self.guard.is_some() {
-                    ("Active".to_string(), pal::GREEN)
-                } else if self.guard_enabled {
-                    ("Waiting for keyboard".to_string(), pal::AMBER)
-                } else {
-                    ("Off".to_string(), pal::TEXT_DIM)
-                };
-                tool_card(
-                    ui,
-                    "🔒",
-                    "Keyboard guard",
-                    "Disables the Mac's built-in keyboard while the ZSA board is connected.",
-                    Some(guard_pill),
-                    self,
-                    |ui, app| app.ui_guard(ui),
-                );
+                tool_card(ui, "🔒", "Keyboard guard", "", None, self, |ui, app| {
+                    app.ui_guard(ui)
+                });
             }
 
-            #[cfg(target_os = "macos")]
-            let app_pill = if crate::platform::autostart_enabled() {
-                ("Autostart on".to_string(), pal::GREEN)
-            } else {
-                ("Manual start".to_string(), pal::TEXT_DIM)
-            };
-            #[cfg(not(target_os = "macos"))]
-            let app_pill = ("Updates".to_string(), pal::TEXT_DIM);
-            let app_desc = if cfg!(target_os = "macos") {
-                "Startup and update settings."
-            } else {
-                "Update settings."
-            };
-            tool_card(
-                ui,
-                "🚀",
-                "App",
-                app_desc,
-                Some(app_pill),
-                self,
-                |ui, app| app.ui_app_card(ui),
-            );
-
-            tool_card(
-                ui,
-                "📚",
-                "Shortcut library",
-                "Common shortcuts to borrow when planning layers. Edit keys in Layout.",
-                Some(("Reference".to_string(), pal::TEXT_DIM)),
-                self,
-                |ui, app| {
-                    egui::CollapsingHeader::new("Browse the library")
-                        .id_salt("shortcut_library")
-                        .default_open(false)
-                        .show(ui, |ui| app.ui_shortcuts(ui));
-                },
-            );
+            tool_card(ui, "📚", "Shortcut library", "", None, self, |ui, app| {
+                egui::CollapsingHeader::new("Browse the library")
+                    .id_salt("shortcut_library")
+                    .default_open(false)
+                    .show(ui, |ui| app.ui_shortcuts(ui));
+            });
             ui.add_space(10.0);
         });
     }
@@ -156,18 +152,15 @@ impl App {
     }
 
     pub(super) fn ui_portable_backup(&mut self, ui: &mut egui::Ui) {
-        ui.label(
-            RichText::new(
-                "Includes settings, effects, saved layouts, firmware state, heatmaps and cached Oryx data. Logs, recordings and signing files are excluded.",
-            )
-            .size(11.0)
-            .color(pal::TEXT_DIM),
-        );
-        ui.add_space(6.0);
+        egui::CollapsingHeader::new("Backup contents").show(ui, |ui| {
+            ui.label("Settings, effects, layouts, firmware state, heatmaps and cached Oryx data.");
+            ui.weak("Excludes logs, recordings and signing files.");
+        });
+        ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add(
-                    egui::Button::new(RichText::new("Back up everything…").color(Color32::WHITE))
+                    egui::Button::new(RichText::new("Export backup…").color(Color32::WHITE))
                         .fill(pal::VIOLET),
                 )
                 .clicked()
@@ -209,7 +202,7 @@ impl App {
                             self.migration_status = Some((
                                 true,
                                 format!(
-                                    "Backup checked: {count} data file{}. Restart to restore; conflicting files will be preserved.",
+                                    "Backup verified ({count} file{}). Restart to restore. Conflicts are preserved.",
                                     if count == 1 { "" } else { "s" }
                                 ),
                             ));
@@ -222,7 +215,7 @@ impl App {
                     }
                 }
             }
-            if ui.button("Open Keyjitsu data folder").clicked() {
+            if ui.button("Open data folder").clicked() {
                 let result = crate::oryx_api::cache_dir().and_then(|path| {
                     std::fs::create_dir_all(&path)?;
                     crate::platform::reveal_path(&path)
@@ -256,11 +249,7 @@ impl App {
     /// Performance as its own page using the same page shell as the rest of the app.
     pub(super) fn ui_perf_page(&mut self, ui: &mut egui::Ui) {
         centered_page(ui, PAGE_MAX_WIDTH, |ui| {
-            page_header(
-                ui,
-                "Performance",
-                "Measure Keyjitsu's own CPU use and compare expensive visual modes.",
-            );
+            page_header(ui, "Performance", "");
             if !perf::CPU_SUPPORTED {
                 card(ui, "Unavailable", |ui| {
                     ui.label("Process CPU sampling is not available on this platform.");
@@ -274,11 +263,7 @@ impl App {
     /// Autolayer as its own page.
     pub(super) fn ui_auto_page(&mut self, ui: &mut egui::Ui) {
         centered_page(ui, PAGE_MAX_WIDTH, |ui| {
-            page_header(
-                ui,
-                "Autolayer",
-                "Switch layers automatically when the frontmost macOS app changes.",
-            );
+            page_header(ui, "Autolayer", "Switch layers by active app.");
             let pill = if !cfg!(target_os = "macos") {
                 ("macOS only".to_string(), pal::TEXT_DIM)
             } else if self.autolayer_enabled && self.connected.is_none() {
@@ -309,49 +294,38 @@ impl App {
         #[cfg(target_os = "macos")]
         {
             let mut on = crate::platform::autostart_enabled();
-            if toggle_row(ui, "Start keyjitsu at login (GUI)", &mut on) {
+            if toggle_row(ui, "Start at login", &mut on) {
                 self.autostart_error = crate::platform::set_autostart(on)
                     .err()
                     .map(|e| format!("{e:#}"));
             }
             if let Some(e) = &self.autostart_error {
-                ui.colored_label(pal::RED, format!("autostart failed: {e}"));
+                ui.colored_label(pal::RED, format!("Startup failed: {e}"));
             }
-            if let Some(p) = crate::platform::autostart_location() {
-                ui.label(
-                    RichText::new(format!("LaunchAgent: {}", p.display()))
-                        .size(11.0)
-                        .color(pal::TEXT_DIM),
-                );
-            }
-            ui.label(
-                RichText::new("Points at this binary - re-toggle after moving/rebuilding the app to refresh the path.")
-                    .size(11.0)
-                    .color(pal::TEXT_DIM),
-            );
+            egui::CollapsingHeader::new("Startup details").show(ui, |ui| {
+                if let Some(p) = crate::platform::autostart_location() {
+                    ui.label(
+                        RichText::new(p.display().to_string())
+                            .monospace()
+                            .size(11.0),
+                    );
+                }
+                ui.weak("Toggle Start at login off and on after moving the app.");
+            });
+            ui.add_space(8.0);
+            ui.separator();
         }
-        #[cfg(not(target_os = "macos"))]
-        ui.label(
-            RichText::new("Start at login is not implemented on this platform yet.")
-                .size(11.0)
-                .color(pal::TEXT_DIM),
-        );
 
-        ui.add_space(10.0);
-        ui.separator();
         ui.add_space(6.0);
         ui.label(RichText::new("Updates").strong().color(pal::TEXT));
         ui.label(
-            RichText::new(format!(
-                "Installed: v{}. Updates are checked against GitHub Releases. Nothing installs without confirmation.",
-                env!("CARGO_PKG_VERSION")
-            ))
-            .size(11.5)
-            .color(pal::TEXT_DIM),
+            RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
+                .size(11.5)
+                .color(pal::TEXT_DIM),
         );
         if toggle_row(
             ui,
-            "Check for updates when keyjitsu starts",
+            "Check for updates on startup",
             &mut self.auto_update_check,
         ) {
             let skip = !self.auto_update_check;
@@ -366,6 +340,7 @@ impl App {
                 .add_enabled(!busy, egui::Button::new("Check for updates"))
                 .clicked()
             {
+                self.diagnostics.record("update", "check_started", "manual");
                 self.update_rx = Some(spawn_update_check());
                 self.update_state = None;
                 #[cfg(target_os = "macos")]
@@ -376,12 +351,12 @@ impl App {
             }
             if busy {
                 ui.spinner();
-                ui.label(RichText::new("checking…").size(11.5).color(pal::TEXT_DIM));
+                ui.label(RichText::new("Checking…").size(11.5).color(pal::TEXT_DIM));
             }
         });
         match &self.update_state {
             Some(UpdateCheck::UpToDate) => {
-                ui.colored_label(pal::GREEN, "You are up to date.");
+                ui.colored_label(pal::GREEN, "Up to date");
             }
             Some(UpdateCheck::Available {
                 tag,
@@ -393,7 +368,10 @@ impl App {
                 let asset = _asset.clone();
                 #[cfg(target_os = "macos")]
                 let missing_asset = _asset.is_none();
-                ui.colored_label(pal::AMBER, format!("{tag} is available."));
+                ui.colored_label(
+                    pal::AMBER,
+                    format!("Version {} available", update::version_label(&tag)),
+                );
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Open release page").clicked() {
                         if let Err(e) = crate::platform::open_url(&url) {
@@ -408,6 +386,11 @@ impl App {
                             && self.update_download_rx.is_none()
                             && ui.button("Download and verify update").clicked()
                         {
+                            self.diagnostics.record(
+                                "update",
+                                "download_started",
+                                update::version_label(&tag),
+                            );
                             self.update_download_error = None;
                             self.update_download_rx = Some(crate::macos_updater::spawn_download(
                                 asset.download_url,
@@ -419,13 +402,18 @@ impl App {
                 });
                 #[cfg(target_os = "macos")]
                 if missing_asset {
-                    ui.label(RichText::new(
-                        "This release has no verified signed macOS archive. Use the release page.",
-                    ).size(11.0).color(pal::TEXT_DIM));
+                    ui.label(
+                        RichText::new("Manual installation required.")
+                            .size(11.0)
+                            .color(pal::TEXT_DIM),
+                    );
                 }
             }
             Some(UpdateCheck::Error(e)) => {
-                ui.colored_label(pal::RED, format!("could not check: {e}"));
+                ui.colored_label(pal::RED, "Update check failed. Try again.");
+                egui::CollapsingHeader::new("Check error details").show(ui, |ui| {
+                    ui.label(e);
+                });
             }
             None => {}
         }
@@ -434,42 +422,89 @@ impl App {
             if self.update_download_rx.is_some() {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label("Downloading and verifying Developer ID, notarization and SHA-256…");
+                    ui.label("Verifying update…");
                 });
             }
             if let Some(error) = &self.update_download_error {
-                ui.colored_label(pal::RED, format!("Update failed: {error}"));
-                ui.label("Your installed app has not been changed.");
+                ui.colored_label(pal::RED, "Update failed. Current app unchanged.");
+                egui::CollapsingHeader::new("Update error details").show(ui, |ui| {
+                    ui.label(error);
+                });
             }
             if let Some(ready) = &self.update_ready {
                 ui.colored_label(
                     pal::GREEN,
-                    format!("{} is verified and ready to install.", ready.release_tag),
+                    format!(
+                        "Version {} verified",
+                        update::version_label(&ready.release_tag)
+                    ),
                 );
-                ui.label(RichText::new(
-                    "Keyjitsu will quit, replace the installed app, and restart. User files are preserved.",
-                ).size(11.0).color(pal::TEXT_DIM));
+                ui.label(
+                    RichText::new("Restarts Keyjitsu. Your data is preserved.")
+                        .size(11.0)
+                        .color(pal::TEXT_DIM),
+                );
+                let blocker = update_install_blocker(
+                    self.setup_busy,
+                    self.build_busy,
+                    self.flash_in_progress() || flash_is_writing(self.flash_state.as_ref()),
+                );
+                if let Some(reason) = blocker {
+                    ui.colored_label(pal::AMBER, reason);
+                }
                 if ui
                     .add_enabled(
-                        !flash_is_writing(self.flash_state.as_ref()),
+                        blocker.is_none(),
                         egui::Button::new("Install update and restart"),
                     )
                     .clicked()
                 {
                     let staged = ready.clone();
+                    self.diagnostics.record(
+                        "update",
+                        "install_requested",
+                        update::version_label(&staged.release_tag),
+                    );
                     match crate::macos_updater::begin_install(&staged) {
                         Ok(()) => {
+                            self.diagnostics.record("update", "helper_started", "");
                             self.tray_quit_armed = true;
                             self.egui_ctx
                                 .send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                         Err(error) => {
+                            self.diagnostics.record(
+                                "update",
+                                "install_failed",
+                                &format!("{error:#}"),
+                            );
                             self.update_download_error = Some(format!("{error:#}"));
                         }
                     }
                 }
             }
         }
+        egui::CollapsingHeader::new("Diagnostics").show(ui, |ui| {
+            ui.weak("Local logs only. No keystroke logging.");
+            if let Some(directory) = self
+                .diagnostics
+                .directory()
+                .map(std::path::Path::to_path_buf)
+            {
+                if ui
+                    .add_enabled(directory.is_dir(), egui::Button::new("Open logs"))
+                    .clicked()
+                {
+                    if let Err(error) = crate::platform::reveal_path(&directory) {
+                        self.diagnostics
+                            .record("app", "open_logs_failed", &format!("{error:#}"));
+                    }
+                }
+            }
+            if self.diagnostics.error().is_some() {
+                ui.colored_label(pal::AMBER, "Diagnostic log unavailable.");
+            }
+        });
     }
 
     pub(super) fn ui_performance(&mut self, ui: &mut egui::Ui) {
@@ -489,11 +524,7 @@ impl App {
             });
         });
         ui.add_space(4.0);
-        if toggle_row(
-            ui,
-            "Show CPU in the sidebar (always visible)",
-            &mut self.show_cpu_header,
-        ) {
+        if toggle_row(ui, "Show CPU in sidebar", &mut self.show_cpu_header) {
             let show = self.show_cpu_header;
             self.persist_config("saving CPU display preference", move |cfg| {
                 cfg.show_cpu_header = show;
@@ -841,10 +872,12 @@ impl App {
                 self.set_guard_enabled(enabled);
             }
             let (label, color, hover) = self.guard_indicator();
-            ui.colored_label(color, label).on_hover_text(hover);
-            if let Some(g) = &self.guard {
-                ui.weak(format!("target: {}", g.describe()));
-            }
+            let details = if let Some(g) = &self.guard {
+                format!("{hover}\nDevice: {}", g.describe())
+            } else {
+                hover
+            };
+            ui.colored_label(color, label).on_hover_text(details);
             if let Some(e) = &self.guard_error {
                 ui.colored_label(pal::RED, e);
             }
@@ -852,7 +885,7 @@ impl App {
                 self.ui_guard_test(ui);
             }
             egui::CollapsingHeader::new("Manual recovery").show(ui, |ui| {
-                ui.weak("Keys are remapped to no-ops with hidutil (no special permission). They are restored on toggle-off, disconnect, quit, and by any reboot. If keyjitsu is force-killed first, restore by hand:");
+                ui.weak("Keys are restored on disconnect, disable, quit or reboot. After a force quit, use this command:");
                 let mut cmd = crate::macos_kb::restore_command();
                 ui.add(
                     egui::TextEdit::singleline(&mut cmd)
@@ -876,13 +909,13 @@ impl App {
         ui.separator();
         ui.add_space(4.0);
         ui.label(
-            RichText::new("Does it actually work?")
+            RichText::new("Guard test")
                 .strong()
                 .size(12.5)
                 .color(pal::TEXT),
         );
         ui.label(
-            RichText::new("hidutil can report the remap as applied while the built-in keyboard still leaks presses through a lower HID layer hidutil cannot reach. This listens for a moment to give a real answer.")
+            RichText::new("Verify that the built-in keyboard is blocked.")
                 .size(11.0)
                 .color(pal::TEXT_DIM),
         );
@@ -894,16 +927,16 @@ impl App {
                 .unwrap_or(0);
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.colored_label(pal::AMBER, format!("Press any key on the MacBook's OWN keyboard now ({left}s)... not the Voyager."));
+                ui.colored_label(
+                    pal::AMBER,
+                    format!("Press a built-in keyboard key ({left}s)."),
+                );
             });
             return;
         }
         match self.guard_test_result {
             Some(GuardTestOutcome::Blocked) => {
-                ui.colored_label(
-                    pal::GREEN,
-                    "✓ Confirmed: no key reached the system during the test.",
-                );
+                ui.colored_label(pal::GREEN, "No key presses reached macOS.");
                 if ui.button("Test again").clicked() {
                     self.start_guard_test();
                 }
@@ -911,10 +944,10 @@ impl App {
             Some(GuardTestOutcome::Leaked) => {
                 ui.colored_label(
                     pal::RED,
-                    "⚠ A key press got through - the built-in keyboard is NOT fully blocked.",
+                    "A key press got through. Guard is not fully effective.",
                 );
                 ui.label(
-                    RichText::new("Known limitation on some Macs: hidutil's remap doesn't reach every layer the built-in keyboard uses. Don't rely on the guard alone - keep the Voyager clear of accidental presses.")
+                    RichText::new("Do not rely on the guard alone. Avoid accidental presses on the built-in keyboard.")
                         .size(11.0)
                         .color(pal::TEXT_MUTED),
                 );
@@ -923,7 +956,7 @@ impl App {
                 }
             }
             Some(GuardTestOutcome::PermissionNeeded) => {
-                ui.colored_label(pal::AMBER, "Needs the Input Monitoring permission to test.");
+                ui.colored_label(pal::AMBER, "Input Monitoring permission required.");
                 ui.horizontal(|ui| {
                     if ui.button("Open Input Monitoring settings").clicked() {
                         if let Err(e) = crate::platform::open_url(
@@ -937,7 +970,11 @@ impl App {
                         self.start_guard_test();
                     }
                 });
-                ui.label(RichText::new("Enable keyjitsu there, then quit and reopen keyjitsu before testing again.").size(11.0).color(pal::TEXT_MUTED));
+                ui.label(
+                    RichText::new("Enable Keyjitsu, restart it, then test again.")
+                        .size(11.0)
+                        .color(pal::TEXT_MUTED),
+                );
             }
             None => {
                 if ui
@@ -1127,9 +1164,7 @@ impl App {
             ui.horizontal(|ui| {
                 let reload = ui
                     .add_enabled(!self.rules_dirty, egui::Button::new("Reload config"))
-                    .on_hover_text(
-                        "Reload Autolayer rules and enabled state without quitting Keyjitsu.",
-                    );
+                    .on_hover_text("Reload rules without restarting.");
                 if reload.clicked() {
                     if let Err(e) = self.reload_autolayer_config_from_disk() {
                         self.persist_error = Some(format!("reloading Autolayer config: {e:#}"));

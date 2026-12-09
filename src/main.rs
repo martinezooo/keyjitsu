@@ -8,6 +8,7 @@ mod cmd_live;
 mod cmd_overlay;
 mod config;
 mod device;
+mod diagnostics;
 mod firmware_state;
 mod geometry;
 mod gui;
@@ -31,6 +32,7 @@ mod macos_overlay;
 mod macos_status;
 #[cfg(target_os = "macos")]
 mod macos_updater;
+mod managed_qmk;
 mod oryx_api;
 mod perf;
 mod platform;
@@ -38,6 +40,7 @@ mod portable_backup;
 mod protocol;
 mod shortcuts;
 mod ui;
+mod windows_qmk;
 
 use crate::firmware_state::FirmwareState;
 use std::io::Write as _;
@@ -128,6 +131,15 @@ enum Cmd {
         /// Repeat the step this many times
         #[arg(long, default_value_t = 1)]
         steps: u8,
+    },
+    /// Prepare a private Voyager firmware build environment
+    SetupQmk {
+        /// Force managed sources and, on Unix, private tools
+        #[arg(long)]
+        managed: bool,
+        /// Reinstall the pinned managed sources and private build tools
+        #[arg(long, conflicts_with = "managed")]
+        repair: bool,
     },
     /// Build firmware locally from your layout + key remaps (headless QMK)
     BuildLocal {
@@ -344,6 +356,21 @@ fn run(cli: Cli) -> Result<()> {
             }),
             StatusLedAction::Release => kb.send(Command::StatusLedControl(false)),
         }),
+        Cmd::SetupQmk { managed, repair } => {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let flag = cancel.clone();
+            ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst))?;
+            let mode = if repair {
+                managed_qmk::InstallMode::Repair
+            } else if managed {
+                managed_qmk::InstallMode::Managed
+            } else {
+                managed_qmk::InstallMode::Reuse
+            };
+            let dir = managed_qmk::install(mode, &cancel, &|line| println!("{line}"))?;
+            println!("Firmware environment: {}", dir.display());
+            Ok(())
+        }
         Cmd::BuildLocal {
             rev,
             sets,

@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 
@@ -24,6 +24,10 @@ pub enum DevEvent {
         model: String,
         serial: String,
         generation: u64,
+    },
+    ConnectionFailed {
+        stage: &'static str,
+        error: String,
     },
     LayoutLoaded {
         generation: u64,
@@ -142,6 +146,22 @@ fn sleep_until_rescan(stop: &AtomicBool) -> bool {
     false
 }
 
+// Diagnostics must not turn a disconnected keyboard into a continuous log
+// stream. Record the first failure and then at most once per 30 seconds.
+fn report_connection_failure(
+    etx: &Sender<DevEvent>,
+    ctx: &egui::Context,
+    last: &mut Option<Instant>,
+    stage: &'static str,
+    error: String,
+) {
+    if last.is_none_or(|t| t.elapsed() >= Duration::from_secs(30)) {
+        *last = Some(Instant::now());
+        let _ = etx.send(DevEvent::ConnectionFailed { stage, error });
+        ctx.request_repaint();
+    }
+}
+
 fn device_loop(
     serial: Option<String>,
     etx: Sender<DevEvent>,
@@ -151,13 +171,21 @@ fn device_loop(
 ) {
     let mut was_connected = true; // force an initial Disconnected if nothing is there
     let mut generation = 0u64;
+    let mut last_failure = None;
     loop {
         if stop.load(Ordering::SeqCst) {
             return;
         }
         let kb = match Keyboard::open(serial.as_deref()) {
             Ok(kb) => kb,
-            Err(_) => {
+            Err(error) => {
+                report_connection_failure(
+                    &etx,
+                    &ctx,
+                    &mut last_failure,
+                    "open",
+                    format!("{error:#}"),
+                );
                 if was_connected {
                     if etx.send(DevEvent::Disconnected { generation }).is_err() {
                         return; // app is gone
@@ -178,6 +206,13 @@ fn device_loop(
             .pair_with_events(|event| initial_events.push(event))
             .is_err()
         {
+            report_connection_failure(
+                &etx,
+                &ctx,
+                &mut last_failure,
+                "pair",
+                "HID pairing failed".into(),
+            );
             kb.disconnect();
             if was_connected && etx.send(DevEvent::Disconnected { generation }).is_err() {
                 return;
@@ -193,6 +228,13 @@ fn device_loop(
         let serial = match kb.fw_version_with_events(|event| initial_events.push(event)) {
             Ok(serial) => serial,
             Err(_) => {
+                report_connection_failure(
+                    &etx,
+                    &ctx,
+                    &mut last_failure,
+                    "firmware_identity",
+                    "firmware identity unavailable".into(),
+                );
                 kb.disconnect();
                 if was_connected && etx.send(DevEvent::Disconnected { generation }).is_err() {
                     return;
@@ -205,6 +247,7 @@ fn device_loop(
                 continue;
             }
         };
+        last_failure = None;
         generation = generation.wrapping_add(1);
         let connection_generation = generation;
         if etx
@@ -348,6 +391,13 @@ fn device_loop(
                 }
             }
             if write_failed {
+                report_connection_failure(
+                    &etx,
+                    &ctx,
+                    &mut last_failure,
+                    "write",
+                    "HID command failed".into(),
+                );
                 if etx.send(DevEvent::Disconnected { generation }).is_err() {
                     return;
                 }
@@ -366,6 +416,13 @@ fn device_loop(
                 Ok(None) => {}
                 Err(_) => {
                     // Unplugged (or flashing started); go back to scanning.
+                    report_connection_failure(
+                        &etx,
+                        &ctx,
+                        &mut last_failure,
+                        "read",
+                        "HID disconnected or unavailable".into(),
+                    );
                     if etx.send(DevEvent::Disconnected { generation }).is_err() {
                         return;
                     }

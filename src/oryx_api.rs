@@ -371,10 +371,15 @@ impl LayoutId {
     pub fn from_serial(serial: &str) -> Result<LayoutId> {
         match serial.split_once('/') {
             Some((h, r)) if !h.is_empty() && !r.is_empty() => {
-                let revision = r
-                    .split_once(crate::firmware_state::SERIAL_MARKER)
-                    .map(|(rev, _)| rev)
-                    .unwrap_or(r);
+                let revision = match r.split_once(crate::firmware_state::SERIAL_MARKER) {
+                    Some((rev, marker)) => {
+                        if crate::firmware_state::state_id_from_serial(serial) != Some(marker) {
+                            bail!("invalid Keyjitsu firmware state marker");
+                        }
+                        rev
+                    }
+                    None => r,
+                };
                 if revision.is_empty() {
                     bail!("keyboard serial {serial:?} has an empty revision before the Keyjitsu state marker");
                 }
@@ -605,6 +610,9 @@ mod tests {
         let keyed = LayoutId::from_serial("xBrnx/wODgzD~kj0123456789").unwrap();
         assert_eq!(keyed.hash, "xBrnx");
         assert_eq!(keyed.revision, "wODgzD");
+        assert!(LayoutId::from_serial("layout/rev~kjbad").is_err());
+        assert!(LayoutId::from_serial("layout/rev~kj").is_err());
+        assert!(LayoutId::from_serial("layout/rev~kjbad~kj0123456789").is_err());
         assert!(LayoutId::from_serial("garbage").is_err());
         assert!(LayoutId::from_serial("layout/rev/../../escape").is_err());
         assert!(LayoutId::from_serial("layout/..").is_err());

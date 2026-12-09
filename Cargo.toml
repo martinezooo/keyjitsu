@@ -1,6 +1,6 @@
 [package]
 name = "keyjitsu"
-version = "0.10.0-beta.8"
+version = "0.10.0-beta.9"
 edition = "2021"
 description = "GUI and CLI manager for the ZSA Voyager: live layout, heatmap, per-key RGB and effects, local QMK builds with tap dances, a layer minimap. No daemon, no cloud."
 repository = "https://github.com/martinezooo/keyjitsu"
@@ -29,6 +29,8 @@ rfd = "0.17.2"
 
 zapp-core = { git = "https://github.com/zsa/zapp" }
 zip = { version = "9", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
+crc32fast = "1.5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"

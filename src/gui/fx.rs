@@ -44,11 +44,7 @@ enum FxLibraryGroup {
 impl App {
     pub(super) fn ui_fx_studio(&mut self, ui: &mut egui::Ui) {
         centered_page(ui, PAGE_MAX_WIDTH, |ui| {
-            page_header(
-                ui,
-                "FX Studio",
-                "Choose an effect, tune it, then test it on the physical keyboard.",
-            );
+            page_header(ui, "FX Studio", "");
 
             if let Some(label) = self.fx_test_status() {
                 status_pill(ui, &label, pal::VIOLET_HI);
@@ -530,12 +526,7 @@ impl App {
                     ui.colored_label(pal::GREEN, "✓ Saved automatically");
                 }
             });
-            ui.label(
-                RichText::new("Build the sequence, preview it here, then test it on the keyboard.")
-                    .size(11.5)
-                    .color(pal::TEXT_DIM),
-            );
-            ui.add_space(10.0);
+            ui.add_space(6.0);
 
             if self.custom_fx[i].steps.is_empty() {
                 self.custom_fx[i].steps.push(FxStep {

@@ -35,6 +35,14 @@ struct Version {
     number: u64,
 }
 
+pub(super) fn version_label(tag: &str) -> &str {
+    if let Some(signed) = tag.strip_prefix("signed-macos-v") {
+        signed.rsplit_once('-').map_or(tag, |(version, _)| version)
+    } else {
+        tag.strip_prefix('v').unwrap_or(tag)
+    }
+}
+
 fn parse_version(value: &str) -> Option<Version> {
     let trimmed = value.trim();
     let signed = trimmed.starts_with("signed-macos-v");
@@ -184,6 +192,15 @@ pub(super) fn spawn_update_check() -> Receiver<UpdateCheck> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_labels_hide_build_metadata() {
+        assert_eq!(
+            version_label("signed-macos-v0.10.0-beta.8-07a2902"),
+            "0.10.0-beta.8"
+        );
+        assert_eq!(version_label("v0.10.0"), "0.10.0");
+    }
 
     #[test]
     fn semver_prerelease_order() {

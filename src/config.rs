@@ -288,6 +288,9 @@ pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 #[serde(default)]
 pub struct Config {
     pub schema_version: u32,
+    /// Only a new data directory opts in. Existing configs without this field
+    /// retain the familiar workspace after an update.
+    pub first_run_pending: bool,
     /// Matrix position `[row, col]` of the key that summons the overlay.
     pub overlay_trigger: Option<[u8; 2]>,
     /// Chord (one or more matrix positions held together) that shows the
@@ -454,6 +457,7 @@ pub fn load_checked() -> Result<Config> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Ok(Config {
                 schema_version: CURRENT_SCHEMA_VERSION,
+                first_run_pending: true,
                 ..Config::default()
             });
         }
@@ -496,6 +500,7 @@ pub fn load_snapshot() -> Result<Config> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Ok(Config {
                 schema_version: CURRENT_SCHEMA_VERSION,
+                first_run_pending: true,
                 ..Config::default()
             });
         }
@@ -588,6 +593,19 @@ mod tests {
         assert_eq!(old_layer.instruction_scale, 1.0);
         assert_eq!(old_layer.instruction_placement, MinimapHintPlacement::Right);
         assert_eq!(old_layer.instruction_flow, MinimapHintFlow::Column);
+    }
+
+    #[test]
+    fn old_configs_do_not_show_onboarding_after_an_update() {
+        let old: Config = serde_json::from_str(r#"{"schema_version":1}"#).unwrap();
+        assert!(!migrate(old).unwrap().first_run_pending);
+        let fresh = Config {
+            first_run_pending: true,
+            ..Config::default()
+        };
+        let persisted: Config =
+            serde_json::from_str(&serde_json::to_string(&fresh).unwrap()).unwrap();
+        assert!(persisted.first_run_pending);
     }
 
     #[test]

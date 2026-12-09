@@ -3,9 +3,12 @@
 //! (per-key RGB, built-in-keyboard guard, autolayer rules).
 
 mod firmware;
+#[cfg(test)]
+mod first_run_tests;
 mod fx;
 mod heatmap_page;
 mod live;
+mod onboarding;
 mod peek;
 mod profiles;
 mod rgb_anim;
@@ -104,7 +107,7 @@ pub fn run(serial: Option<String>) -> Result<()> {
         Box::new(move |cc| {
             #[cfg(target_os = "macos")]
             crate::macos_status::install(cc.egui_ctx.clone());
-            let mut app = App::new(cc, serial);
+            let mut app = App::new(&cc.egui_ctx, serial);
             // QA: preview the build modal without running a build.
             if std::env::var("KEYJITSU_BUILD_DEMO").is_ok() {
                 app.build_open = true;
@@ -254,6 +257,7 @@ const SLOT_COLORS: [Color32; 4] = [
 /// modifier → the matching mod-tap macro. None = not expressible as MT/LT.
 struct App {
     egui_ctx: egui::Context,
+    diagnostics: crate::diagnostics::DiagnosticLog,
     _device_handle: worker::DeviceWorkerHandle,
     erx: Receiver<DevEvent>,
     cmd_tx: Sender<KbCmd>,
@@ -267,6 +271,7 @@ struct App {
     /// firmware is device-verified; a pre-marker build may use an explicitly
     /// recovered legacy state for the exact same Oryx serial/revision.
     firmware_state: Option<FirmwareState>,
+    firmware_restore_error: Option<String>,
     heat: Option<HeatmapStore>,
     heat_error: Option<String>,
 
@@ -330,6 +335,14 @@ struct App {
     last_build_bin: Option<std::path::PathBuf>,
     last_build_state_id: Option<String>,
     build_cancel: Arc<AtomicBool>,
+    setup_rx: Option<Receiver<crate::managed_qmk::SetupMsg>>,
+    setup_busy: bool,
+    setup_cancelled: bool,
+    setup_stage: crate::managed_qmk::SetupStage,
+    show_welcome: bool,
+    setup_log: String,
+    setup_result: Option<Result<String, String>>,
+    setup_cancel: Arc<AtomicBool>,
     /// Build/flash progress modal: open, current phase, 0..1 progress, and a
     /// running count of compiled files (for the compile-band estimate).
     build_open: bool,
@@ -799,10 +812,10 @@ fn replace_layout_scoped_state(cfg: &mut config::Config, hash: &str, state: Layo
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, serial: Option<String>) -> App {
-        setup_style(&cc.egui_ctx);
-        setup_fonts(&cc.egui_ctx);
-        let (erx, cmd_tx, device_handle) = worker::spawn_device_worker(serial, cc.egui_ctx.clone());
+    fn new(ctx: &egui::Context, serial: Option<String>) -> App {
+        setup_style(ctx);
+        setup_fonts(ctx);
+        let (erx, cmd_tx, device_handle) = worker::spawn_device_worker(serial, ctx.clone());
         let (cfg, config_load_error) = match config::load_checked() {
             Ok(cfg) => (cfg, None),
             Err(e) => (
@@ -866,7 +879,7 @@ impl App {
                 a.effect = Effect::Off;
             }
         }
-        let anim_handle = rgb_anim::spawn(anim.clone(), cmd_tx.clone(), cc.egui_ctx.clone());
+        let anim_handle = rgb_anim::spawn(anim.clone(), cmd_tx.clone(), ctx.clone());
         // QA helpers: open a deterministic layer/key without mutating the
         // user's saved draft. Invalid layer indices simply render empty.
         let qa_view_layer = std::env::var("KEYJITSU_LAYER")
@@ -874,7 +887,8 @@ impl App {
             .and_then(|value| value.parse::<u8>().ok())
             .unwrap_or(0);
         let mut app = App {
-            egui_ctx: cc.egui_ctx.clone(),
+            egui_ctx: ctx.clone(),
+            diagnostics: crate::diagnostics::DiagnosticLog::new(),
             _device_handle: device_handle,
             erx,
             cmd_tx,
@@ -883,6 +897,7 @@ impl App {
             layout: None,
             layout_error: None,
             firmware_state: None,
+            firmware_restore_error: None,
             heat: None,
             heat_error: None,
             active_layer: 0,
@@ -1003,10 +1018,18 @@ impl App {
             last_build_bin: None,
             last_build_state_id: None,
             build_cancel: Arc::new(AtomicBool::new(false)),
+            setup_rx: None,
+            setup_busy: false,
+            setup_cancelled: false,
+            setup_stage: crate::managed_qmk::SetupStage::Preparing,
+            show_welcome: cfg.first_run_pending,
+            setup_log: String::new(),
+            setup_result: None,
+            setup_cancel: Arc::new(AtomicBool::new(false)),
             flash_cancel: Arc::new(AtomicBool::new(false)),
             flash_close_blocked: false,
             env: localbuild::detect_env(),
-            monitors_cache: fetch_monitors(&cc.egui_ctx),
+            monitors_cache: fetch_monitors(ctx),
             monitors_checked: Instant::now(),
             picker_open: false,
             picker_cat: 0,
@@ -1081,8 +1104,23 @@ impl App {
         // No keyboard yet? Show the last layout from cache instead of a wall of
         // blank keys.
         app.load_last_layout();
+        app.diagnostics.record(
+            "app",
+            "started",
+            &format!(
+                "{} {} first_run={} tools_ready={}",
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                app.show_welcome,
+                app.env.is_ready()
+            ),
+        );
+        if let Some(error) = &app.persist_error {
+            app.diagnostics.record("app", "configuration_error", error);
+        }
         // One background check for a newer release (opt-out in Settings).
         if app.auto_update_check {
+            app.diagnostics.record("update", "check_started", "startup");
             app.update_rx = Some(spawn_update_check());
         }
         app
@@ -1531,7 +1569,7 @@ impl App {
         true
     }
 
-    pub(super) fn update_frame(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    pub(super) fn update_frame(&mut self, ctx: &egui::Context) {
         self.drain_events();
         self.reconcile_background_jobs(ctx);
 
@@ -1598,24 +1636,56 @@ impl App {
             self.window_title = window_title;
         }
         if let Some(rx) = &self.update_rx {
-            if let Ok(r) = rx.try_recv() {
-                self.update_state = Some(r);
-                self.update_rx = None;
+            match rx.try_recv() {
+                Ok(result) => {
+                    match &result {
+                        UpdateCheck::UpToDate => {
+                            self.diagnostics.record("update", "up_to_date", "")
+                        }
+                        UpdateCheck::Available { tag, .. } => self.diagnostics.record(
+                            "update",
+                            "available",
+                            update::version_label(tag),
+                        ),
+                        UpdateCheck::Error(error) => {
+                            self.diagnostics.record("update", "check_failed", error)
+                        }
+                    }
+                    self.update_state = Some(result);
+                    self.update_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.diagnostics
+                        .record("update", "check_failed", "worker stopped");
+                    self.update_state = Some(UpdateCheck::Error(
+                        "Update check worker stopped unexpectedly".into(),
+                    ));
+                    self.update_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
         #[cfg(target_os = "macos")]
         if let Some(rx) = &self.update_download_rx {
             match rx.try_recv() {
                 Ok(Ok(ready)) => {
+                    self.diagnostics.record(
+                        "update",
+                        "download_verified",
+                        update::version_label(&ready.release_tag),
+                    );
                     self.update_ready = Some(ready);
                     self.update_download_error = None;
                     self.update_download_rx = None;
                 }
                 Ok(Err(error)) => {
+                    self.diagnostics.record("update", "download_failed", &error);
                     self.update_download_error = Some(error);
                     self.update_download_rx = None;
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.diagnostics
+                        .record("update", "download_failed", "worker stopped");
                     self.update_download_error =
                         Some("the update worker stopped unexpectedly".into());
                     self.update_download_rx = None;
@@ -1663,6 +1733,18 @@ impl App {
                     );
                     ui.label("Do not unplug the keyboard. The app can be closed after flashing completes.");
                 });
+        }
+
+        self.poll_managed_setup();
+        if self.show_welcome {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(pal::SURFACE))
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("first_run")
+                        .show(ui, |ui| self.ui_welcome(ui));
+                });
+            return;
         }
 
         // Navigation lives in a left sidebar (not a top header): vertical space
@@ -1879,11 +1961,7 @@ impl App {
                         let h = ui.available_height();
                         egui::ScrollArea::vertical().show(ui, |ui| {
                             centered_page(ui, 1120.0, |ui| {
-                                page_header(
-                                    ui,
-                                    "Heatmap",
-                                    "See which physical keys you use most, across all layers or one layer.",
-                                );
+                                page_header(ui, "Heatmap", "");
                                 self.ui_heatmap(ui, (h - 58.0).max(180.0));
                             });
                         });
@@ -2626,10 +2704,12 @@ fn status_dot(ui: &mut egui::Ui, ok: bool) {
 
 impl Drop for App {
     fn drop(&mut self) {
+        self.diagnostics.record("app", "stopped", "");
         // Build/download/bootloader-wait phases are safe to cancel. A close
         // request during the actual firmware write is intercepted in update(),
         // so Drop must never be the mechanism that interrupts erase/write.
         self.build_cancel.store(true, Ordering::SeqCst);
+        self.setup_cancel.store(true, Ordering::SeqCst);
         self.flash_cancel.store(true, Ordering::SeqCst);
 
         if let Some(h) = &mut self.heat {

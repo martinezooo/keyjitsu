@@ -311,7 +311,7 @@ impl App {
                         ui.add_space(8.0);
                         if layer_total == 0 {
                             ui.label(
-                                RichText::new("No presses recorded yet for this view.")
+                                RichText::new("No key presses recorded.")
                                     .size(12.0)
                                     .color(pal::TEXT_DIM),
                             );

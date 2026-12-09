@@ -11,7 +11,7 @@ impl App {
     pub(super) fn connection_title(&self) -> String {
         match (&self.connected, self.device_state_kind()) {
             (Some((model, _)), DeviceStateKind::MissingFirmwareState) => {
-                format!("{model} · state unknown")
+                format!("{model} · firmware state missing")
             }
             (Some((model, _)), DeviceStateKind::OryxBaseline) => match &self.layout {
                 Some(layout) => format!("{model} · {} · Oryx baseline", layout.title),
@@ -25,6 +25,9 @@ impl App {
                 Some(layout) => format!("{model} · {}", layout.title),
                 None => format!("{model} · {serial}"),
             },
+            (Some((model, _)), DeviceStateKind::UnknownDeviceIdentity) => {
+                format!("{model} · unrecognized firmware")
+            }
             (None, DeviceStateKind::OfflineSnapshot) => "No keyboard".to_string(),
             _ => "device state inconsistent".to_string(),
         }
@@ -329,7 +332,7 @@ impl App {
                     );
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new("HID is still connected; this is a layout/Oryx/cache problem, not a keyboard connection failure.")
+                        RichText::new("Voyager is connected. Layout data is unavailable.")
                             .size(11.5)
                             .color(pal::TEXT_DIM),
                     );
@@ -340,7 +343,11 @@ impl App {
                             DeviceStateKind::MissingFirmwareState
                                 | DeviceStateKind::UnknownDeviceIdentity
                         ) {
-                            "Connected keyboard state is unknown"
+                            if self.device_state_kind() == DeviceStateKind::MissingFirmwareState {
+                                "Firmware state missing"
+                            } else {
+                                "Unrecognized firmware"
+                            }
                         } else {
                             "Reading keyboard layout…"
                         })
@@ -355,9 +362,13 @@ impl App {
                             DeviceStateKind::MissingFirmwareState
                                 | DeviceStateKind::UnknownDeviceIdentity
                         ) {
-                            "Keyjitsu will not guess from Oryx when the connected firmware reports a state that cannot be reconstructed locally."
+                            if self.device_state_kind() == DeviceStateKind::MissingFirmwareState {
+                                "Voyager connected. Restore a matching backup in Settings."
+                            } else {
+                                "Voyager connected. Building is blocked."
+                            }
                         } else {
-                            "The keyboard is connected. Waiting for its matching layout definition."
+                            "Loading layout…"
                         })
                         .size(12.5)
                         .color(pal::TEXT_MUTED),
@@ -371,10 +382,15 @@ impl App {
                     );
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new("Plug in your Voyager (and quit Keymapp) so Keyjitsu can read your layout. It remembers the last one, so next time you can view and plan it here even with the keyboard unplugged.")
+                        RichText::new("Connect Voyager and quit Keymapp. Saved layouts are available offline.")
                             .size(12.5)
                             .color(pal::TEXT_MUTED),
                     );
+                }
+                if self.device_state_kind() == DeviceStateKind::MissingFirmwareState
+                    && ui.button("Restore state…").clicked()
+                {
+                    self.tab = Tab::Tools;
                 }
             });
             return;
@@ -493,9 +509,9 @@ impl App {
         let Some(i) = self.selected_key else {
             ui.add_space(4.0);
             if self.connected.is_some() {
-                ui.weak("No key selected - press a key on the keyboard, or click one above.");
+                ui.weak("Press or select a key.");
             } else {
-                ui.weak("No key selected - click a key above.");
+                ui.weak("Select a key.");
             }
             ui.add_space(4.0);
             return;
@@ -624,7 +640,7 @@ impl App {
         if !assignment_editable {
             ui.colored_label(
                 pal::AMBER,
-                "This key contains Oryx behavior Keyjitsu cannot round-trip yet. Its device assignment is shown read-only so editing cannot silently destroy it.",
+                "Read-only: this key uses unsupported Oryx behavior.",
             );
             ui.add_space(4.0);
         }
@@ -945,7 +961,11 @@ impl App {
             && self.edit_slots[3].is_none()
         {
             ui.add_space(2.0);
-            ui.label(RichText::new("Tap + Hold = dual-role: tapping sends the Tap key, holding does the Hold action.").size(10.5).color(pal::TEXT_DIM));
+            ui.label(
+                RichText::new("Tap + Hold · Dual-role key")
+                    .size(10.5)
+                    .color(pal::TEXT_DIM),
+            );
         }
 
         if let Some(slot) = clear_slot {
@@ -1235,7 +1255,7 @@ impl App {
         if self.edit_slots[0].is_none() {
             if let Some(h) = self.edit_slots[1].clone() {
                 if self.edit_slots[2].is_some() || self.edit_slots[3].is_some() {
-                    warns.push("double-tap / double-tap-hold → keyjitsu generates a tap dance in the firmware".to_string());
+                    warns.push("Double-tap actions use QMK tap dance.".to_string());
                 }
                 return (h, warns);
             }
@@ -1257,10 +1277,7 @@ impl App {
             },
         };
         if self.edit_slots[2].is_some() || self.edit_slots[3].is_some() {
-            warns.push(
-                "double-tap / double-tap-hold → keyjitsu generates a tap dance in the firmware"
-                    .to_string(),
-            );
+            warns.push("Double-tap actions use QMK tap dance.".to_string());
         }
         (code, warns)
     }

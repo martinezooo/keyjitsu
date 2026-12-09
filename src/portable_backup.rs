@@ -177,14 +177,18 @@ fn read_archive(bytes: &[u8]) -> Result<Vec<(PathBuf, Vec<u8>)>> {
     }
 
     let manifest: BackupManifest = {
-        let mut entry = zip
+        let entry = zip
             .by_name(MANIFEST_PATH)
             .context("backup manifest is missing")?;
         if entry.size() as usize > MAX_FILE_BYTES {
             bail!("backup manifest is too large");
         }
         let mut raw = Vec::new();
-        entry.read_to_end(&mut raw)?;
+        let size = entry.size();
+        entry.take(size + 1).read_to_end(&mut raw)?;
+        if raw.len() as u64 != size {
+            bail!("backup manifest size mismatch");
+        }
         serde_json::from_slice(&raw).context("reading backup manifest")?
     };
     if manifest.format != FORMAT || manifest.version != FORMAT_VERSION {
@@ -194,7 +198,7 @@ fn read_archive(bytes: &[u8]) -> Result<Vec<(PathBuf, Vec<u8>)>> {
     let mut total = 0usize;
     let mut files = Vec::new();
     for index in 0..zip.len() {
-        let mut entry = zip.by_index(index)?;
+        let entry = zip.by_index(index)?;
         let entry_name = entry.name()?.into_owned();
         if entry_name == MANIFEST_PATH || entry.is_dir() {
             continue;
@@ -215,7 +219,10 @@ fn read_archive(bytes: &[u8]) -> Result<Vec<(PathBuf, Vec<u8>)>> {
             bail!("expanded backup is larger than 256 MiB");
         }
         let mut raw = Vec::with_capacity(size);
-        entry.read_to_end(&mut raw)?;
+        entry.take(size as u64 + 1).read_to_end(&mut raw)?;
+        if raw.len() != size {
+            bail!("backup item size mismatch");
+        }
         validate_item(&rel, &raw)?;
         files.push((rel, raw));
     }
@@ -227,6 +234,43 @@ fn read_archive(bytes: &[u8]) -> Result<Vec<(PathBuf, Vec<u8>)>> {
         bail!("backup contains duplicate data paths");
     }
     Ok(files)
+}
+
+/// Read a trusted portable backup or exported state file without staging a
+/// whole-installation import. The only selected item is the exact marker.
+pub fn matching_firmware_state(source: &Path, serial: &str) -> Result<FirmwareState> {
+    let marker = crate::firmware_state::state_id_from_serial(serial)
+        .context("keyboard has no Keyjitsu state marker")?;
+    let is_zip = source
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("zip"));
+    let limit = if is_zip {
+        MAX_TOTAL_BYTES
+    } else {
+        MAX_FILE_BYTES
+    };
+    let file = fs::File::open(source).context("opening firmware backup")?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > limit as u64 {
+        bail!("firmware backup is not a regular file or is too large");
+    }
+    let mut bytes = Vec::new();
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        bail!("firmware backup is too large");
+    }
+    if is_zip {
+        let relative = PathBuf::from("firmware-states").join(format!("{marker}.json"));
+        let files = read_archive(&bytes)?;
+        let (_, state) = files
+            .into_iter()
+            .find(|(path, _)| path == &relative)
+            .context("Backup does not contain the connected keyboard's firmware state.")?;
+        FirmwareState::from_matching_backup(&state, serial)
+    } else {
+        FirmwareState::from_matching_backup(&bytes, serial)
+    }
 }
 
 fn validate_item(rel: &Path, bytes: &[u8]) -> Result<()> {
@@ -436,6 +480,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn selective_restore_reads_only_matching_state_without_importing_settings() {
+        let source = tempfile::tempdir().unwrap();
+        let state = FirmwareState::new(
+            "layout".into(),
+            "rev".into(),
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+        );
+        let id = state.state_id().unwrap();
+        let serial = format!("layout/rev~kj{id}");
+        let dir = source.path().join("firmware-states");
+        fs::create_dir(&dir).unwrap();
+        let json = dir.join(format!("{id}.json"));
+        fs::write(&json, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
+        fs::write(
+            source.path().join("config.json"),
+            br#"{"schema_version":1}"#,
+        )
+        .unwrap();
+        let backup = tempfile::tempdir().unwrap();
+        let zip = backup.path().join("backup.zip");
+        export_to(&zip, source.path()).unwrap();
+        assert_eq!(matching_firmware_state(&zip, &serial).unwrap(), state);
+        assert_eq!(matching_firmware_state(&json, &serial).unwrap(), state);
+        assert!(matching_firmware_state(&zip, "layout/rev~kj0000000000").is_err());
+        assert!(matching_firmware_state(&json, &format!("other/rev~kj{id}")).is_err());
+        assert_eq!(
+            fs::read(source.path().join("config.json")).unwrap(),
+            br#"{"schema_version":1}"#
+        );
+    }
+
+    #[test]
     fn export_restore_preserves_conflicts_and_excludes_unrelated_files() {
         let source = tempfile::tempdir().unwrap();
         fs::write(
@@ -451,6 +531,12 @@ mod tests {
         .unwrap();
         fs::create_dir_all(source.path().join("voice-notes")).unwrap();
         fs::write(source.path().join("voice-notes/private.pem"), b"secret").unwrap();
+        fs::create_dir_all(source.path().join("logs")).unwrap();
+        fs::write(
+            source.path().join("logs/diagnostics.jsonl"),
+            b"diagnostic fixture",
+        )
+        .unwrap();
 
         let archive_dir = tempfile::tempdir().unwrap();
         let archive = archive_dir.path().join("backup.zip");

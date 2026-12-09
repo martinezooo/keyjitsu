@@ -101,8 +101,13 @@ if [[ "$PUBLISH" == 1 ]]; then
 Apple Silicon (arm64). Developer ID Application (Team TVQDVS8HK4),
 Apple-notarized and stapled app and installer DMG.
 
-Includes the in-app update checker, SHA-256 and Developer ID verification,
-and an explicitly confirmed update and restart flow on macOS. Experimental Linux and Windows archives are built separately from the same source tag.
+$(awk -v heading="## [$VERSION]" '
+  $0 == heading || index($0, heading " - ") == 1 { release = 1; next }
+  release && /^## / { exit }
+  release { print }
+' CHANGELOG.md)
+
+Experimental Linux and Windows archives are built separately from the same source tag.
 
 Source commit: $(git rev-parse HEAD).
 Checksums: $NAME-SHA256SUMS.txt.

@@ -143,6 +143,69 @@ impl FirmwareState {
         Ok(format!("{:010x}", hash & 0xffffffffff))
     }
 
+    /// The marker is an identity checksum, not a signature. Only import
+    /// backups the user trusts, and never substitute an unrelated Oryx state.
+    pub fn from_matching_backup(bytes: &[u8], serial: &str) -> Result<Self> {
+        let layout = LayoutId::from_serial(serial)?;
+        let marker =
+            state_id_from_serial(serial).context("keyboard has no Keyjitsu state marker")?;
+        let state: Self = serde_json::from_slice(bytes).context("reading firmware state backup")?;
+        if state.layout_hash != layout.hash
+            || state.revision != layout.revision
+            || state.state_id()? != marker
+        {
+            bail!("This backup does not match the connected keyboard's firmware.");
+        }
+        Ok(state)
+    }
+
+    /// Restore only the exact firmware-state record, not settings or profiles.
+    /// Preflight both copies before writing. Retain damaged bytes and refuse
+    /// to replace a different valid state with the same identity.
+    pub fn restore_matching_backup(&self, serial: &str) -> Result<()> {
+        let bytes = serde_json::to_vec_pretty(self)?;
+        Self::from_matching_backup(&bytes, serial)?;
+        let id = self.state_id()?;
+        let paths = [
+            cache_dir()?
+                .join("firmware-states")
+                .join(format!("{id}.json")),
+            durable_state_path(&id)?,
+        ];
+        let mut writes = Vec::new();
+        for path in paths {
+            match std::fs::symlink_metadata(&path) {
+                Ok(meta) if !meta.is_file() || meta.file_type().is_symlink() => {
+                    bail!("refusing to replace non-regular firmware-state file");
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    writes.push((path, None));
+                    continue;
+                }
+                Err(error) => return Err(error).context("checking existing firmware state"),
+            }
+            let existing = std::fs::read(&path)?;
+            match serde_json::from_slice::<Self>(&existing) {
+                Ok(state) if state == *self => {}
+                Ok(state) if state.state_id()? == id => {
+                    bail!("conflicting firmware state identity; existing file preserved");
+                }
+                _ => writes.push((path, Some(existing))),
+            }
+        }
+        // Preserve all conflicting originals before replacing either copy.
+        for (path, previous) in &writes {
+            if let Some(previous) = previous {
+                config::preserve_corrupt_bytes(path, previous)?;
+            }
+        }
+        for (path, _) in writes {
+            config::write_atomic(&path, &bytes)?;
+        }
+        Ok(())
+    }
+
     fn read_exact_state(path: &std::path::Path, id: &str) -> Result<Option<Self>> {
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
@@ -511,6 +574,40 @@ mod tests {
             Some(state)
         );
         assert!(FirmwareState::read_exact_state(&path, "0000000000").is_err());
+    }
+
+    #[test]
+    fn backup_must_match_marker_and_oryx_revision() {
+        let state = FirmwareState::new(
+            "layout".into(),
+            "rev".into(),
+            vec![FirmwareEdit {
+                layer: 0,
+                key: 1,
+                code: "KC_A".into(),
+            }],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+        );
+        let marker = state.state_id().unwrap();
+        let serial = format!("layout/rev~kj{marker}");
+        let bytes = serde_json::to_vec(&state).unwrap();
+        assert_eq!(
+            FirmwareState::from_matching_backup(&bytes, &serial).unwrap(),
+            state
+        );
+        assert!(
+            FirmwareState::from_matching_backup(&bytes, &format!("other/rev~kj{marker}")).is_err()
+        );
+        assert!(
+            FirmwareState::from_matching_backup(&bytes, &format!("layout/other~kj{marker}"))
+                .is_err()
+        );
+        assert!(FirmwareState::from_matching_backup(&bytes, "layout/rev~kj0000000000").is_err());
+        assert!(FirmwareState::from_matching_backup(&bytes, "layout/rev").is_err());
+        assert!(FirmwareState::from_matching_backup(b"invalid", &serial).is_err());
     }
 
     #[test]
