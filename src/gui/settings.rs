@@ -340,6 +340,7 @@ impl App {
                 .add_enabled(!busy, egui::Button::new("Check for updates"))
                 .clicked()
             {
+                self.diagnostics.record("update", "check_started", "manual");
                 self.update_rx = Some(spawn_update_check());
                 self.update_state = None;
                 #[cfg(target_os = "macos")]
@@ -385,6 +386,11 @@ impl App {
                             && self.update_download_rx.is_none()
                             && ui.button("Download and verify update").clicked()
                         {
+                            self.diagnostics.record(
+                                "update",
+                                "download_started",
+                                update::version_label(&tag),
+                            );
                             self.update_download_error = None;
                             self.update_download_rx = Some(crate::macos_updater::spawn_download(
                                 asset.download_url,
@@ -454,19 +460,51 @@ impl App {
                     .clicked()
                 {
                     let staged = ready.clone();
+                    self.diagnostics.record(
+                        "update",
+                        "install_requested",
+                        update::version_label(&staged.release_tag),
+                    );
                     match crate::macos_updater::begin_install(&staged) {
                         Ok(()) => {
+                            self.diagnostics.record("update", "helper_started", "");
                             self.tray_quit_armed = true;
                             self.egui_ctx
                                 .send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                         Err(error) => {
+                            self.diagnostics.record(
+                                "update",
+                                "install_failed",
+                                &format!("{error:#}"),
+                            );
                             self.update_download_error = Some(format!("{error:#}"));
                         }
                     }
                 }
             }
         }
+        egui::CollapsingHeader::new("Diagnostics").show(ui, |ui| {
+            ui.weak("Local logs only. No keystroke logging.");
+            if let Some(directory) = self
+                .diagnostics
+                .directory()
+                .map(std::path::Path::to_path_buf)
+            {
+                if ui
+                    .add_enabled(directory.is_dir(), egui::Button::new("Open logs"))
+                    .clicked()
+                {
+                    if let Err(error) = crate::platform::reveal_path(&directory) {
+                        self.diagnostics
+                            .record("app", "open_logs_failed", &format!("{error:#}"));
+                    }
+                }
+            }
+            if self.diagnostics.error().is_some() {
+                ui.colored_label(pal::AMBER, "Diagnostic log unavailable.");
+            }
+        });
     }
 
     pub(super) fn ui_performance(&mut self, ui: &mut egui::Ui) {

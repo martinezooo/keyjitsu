@@ -28,6 +28,21 @@ impl App {
         {
             return;
         }
+        self.diagnostics.record(
+            "flash",
+            "started",
+            &format!(
+                "mode={} expected_state={}",
+                if latest {
+                    "oryx_latest"
+                } else if expected_state.is_some() {
+                    "local_build"
+                } else {
+                    "file_or_url"
+                },
+                expected_state.as_deref().unwrap_or("unknown")
+            ),
+        );
         self.expected_firmware_generation = expected_state.as_ref().and(self.connection_generation);
         self.expected_firmware_state = expected_state;
         self.flash_write_completed = false;
@@ -60,12 +75,22 @@ impl App {
 
         match confirm_firmware_state(&expected, reported) {
             FirmwareConfirmation::Confirmed => {
+                self.diagnostics
+                    .record("flash", "confirmed", &format!("state={expected}"));
                 self.build_phase = "Firmware confirmed ✓".into();
                 self.build_result =
                     Some(Ok("Firmware flashed and confirmed by the keyboard.".into()));
                 self.trigger_keyjitsu_signature();
             }
             FirmwareConfirmation::Mismatch => {
+                self.diagnostics.record(
+                    "flash",
+                    "state_mismatch",
+                    &format!(
+                        "expected={expected} reported={}",
+                        reported.unwrap_or("none")
+                    ),
+                );
                 self.build_phase = "Firmware not confirmed".into();
                 self.build_result = Some(Err(
                     "The keyboard reconnected with a different firmware state. Pending changes were kept.".into(),
@@ -104,6 +129,7 @@ impl App {
             return;
         }
         if let Some(reason) = self.publish_blocker() {
+            self.diagnostics.record("build", "blocked", &reason);
             self.build_open = true;
             self.build_phase = "Build blocked".into();
             self.build_result = Some(Err(reason));
@@ -116,6 +142,8 @@ impl App {
             return;
         };
         if self.unsaved_glow_count() > 0 && !self.save_glow() {
+            self.diagnostics
+                .record("build", "blocked", "could not save pending glow changes");
             self.build_open = true;
             self.build_busy = false;
             self.build_phase = "Save failed".into();
@@ -163,6 +191,8 @@ impl App {
                 })
             });
         if let Some((layer, key)) = invalid_edit.or(invalid_custom) {
+            self.diagnostics
+                .record("build", "blocked", "invalid draft key state");
             self.build_open = true;
             self.build_phase = "Invalid state".into();
             self.build_result = Some(Err(format!(
@@ -204,6 +234,8 @@ impl App {
         let state_id = match state.save() {
             Ok(id) => id,
             Err(e) => {
+                self.diagnostics
+                    .record("build", "state_save_failed", &format!("{e:#}"));
                 self.build_open = true;
                 self.build_busy = false;
                 self.build_phase = "Failed".into();
@@ -212,6 +244,11 @@ impl App {
                 return;
             }
         };
+        self.diagnostics.record(
+            "build",
+            "started",
+            &format!("state={state_id} flash_after={flash_after}"),
+        );
         self.build_state_id = Some(state_id.clone());
         let firmware_serial = format!(
             "{}/{}{}{}",
@@ -276,6 +313,11 @@ impl App {
             .collect();
         self.build_log.clear();
         if self.device_state_kind() == DeviceStateKind::OryxBaseline {
+            self.diagnostics.record(
+                "build",
+                "warning",
+                "building from Oryx baseline; untracked custom changes cannot be reconstructed",
+            );
             self.build_log.push_str(
                 "WARNING: building from the Oryx baseline. Existing untracked custom firmware changes cannot be reconstructed from the device.\n",
             );
@@ -930,6 +972,8 @@ impl App {
         if self.setup_busy || self.build_busy || self.flash_in_progress() {
             return;
         }
+        self.diagnostics
+            .record("setup", "started", &format!("{mode:?}"));
         self.setup_busy = true;
         self.setup_cancelled = false;
         self.last_build_bin = None;
@@ -962,8 +1006,12 @@ impl App {
         }
         for message in messages {
             match message {
-                crate::managed_qmk::SetupMsg::Stage(stage) => self.setup_stage = stage,
+                crate::managed_qmk::SetupMsg::Stage(stage) => {
+                    self.diagnostics.record("setup", "stage", stage.label());
+                    self.setup_stage = stage;
+                }
                 crate::managed_qmk::SetupMsg::Log(line) => {
+                    self.diagnostics.output("setup", &line);
                     self.setup_log.push_str(&line);
                     self.setup_log.push('\n');
                 }
@@ -976,6 +1024,15 @@ impl App {
                     } else {
                         "Pinned source verified. Install the remaining tool shown above."
                     };
+                    self.diagnostics.record(
+                        "setup",
+                        if self.env.is_ready() {
+                            "ready"
+                        } else {
+                            "incomplete"
+                        },
+                        suffix,
+                    );
                     let message = format!("{} {suffix}", path.display());
                     self.setup_result = Some(if self.env.is_ready() {
                         Ok(message)
@@ -984,6 +1041,7 @@ impl App {
                     });
                 }
                 crate::managed_qmk::SetupMsg::Cancelled => {
+                    self.diagnostics.record("setup", "canceled", "");
                     self.setup_busy = false;
                     self.setup_rx = None;
                     self.env = localbuild::detect_env();
@@ -991,6 +1049,7 @@ impl App {
                     self.setup_result = None;
                 }
                 crate::managed_qmk::SetupMsg::Failed(error) => {
+                    self.diagnostics.record("setup", "failed", &error);
                     self.setup_busy = false;
                     self.setup_rx = None;
                     self.env = localbuild::detect_env();
@@ -999,6 +1058,8 @@ impl App {
             }
         }
         if disconnected && self.setup_busy {
+            self.diagnostics
+                .record("setup", "failed", "worker stopped unexpectedly");
             self.setup_busy = false;
             self.setup_rx = None;
             self.env = localbuild::detect_env();

@@ -91,6 +91,11 @@ impl App {
         self.edit_synced = None;
         self.push_anim_base();
         self.firmware_restore_error = None;
+        self.diagnostics.record(
+            "device",
+            "firmware_state_restored",
+            "matching state restored without flashing",
+        );
         Ok(())
     }
 

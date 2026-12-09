@@ -11,6 +11,7 @@ All notable changes to Keyjitsu are documented here. This project follows
 - Set up the Voyager firmware tools directly from the welcome screen or Settings.
 - Install a pinned QMK source snapshot and private build tools on Apple Silicon macOS and x86_64 Linux. On Windows, reuse QMK MSYS without a separate QMK setup command.
 - Cancel, retry and repair managed build environments.
+- Keep bounded local diagnostic logs for connection, setup, compilation, flashing and updates, without recording key presses.
 - Restore an exact firmware-state record from a matching backup ZIP or JSON file without replacing other settings.
 
 ### Changed

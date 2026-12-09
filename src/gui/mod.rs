@@ -257,6 +257,7 @@ const SLOT_COLORS: [Color32; 4] = [
 /// modifier → the matching mod-tap macro. None = not expressible as MT/LT.
 struct App {
     egui_ctx: egui::Context,
+    diagnostics: crate::diagnostics::DiagnosticLog,
     _device_handle: worker::DeviceWorkerHandle,
     erx: Receiver<DevEvent>,
     cmd_tx: Sender<KbCmd>,
@@ -887,6 +888,7 @@ impl App {
             .unwrap_or(0);
         let mut app = App {
             egui_ctx: ctx.clone(),
+            diagnostics: crate::diagnostics::DiagnosticLog::new(),
             _device_handle: device_handle,
             erx,
             cmd_tx,
@@ -1102,8 +1104,23 @@ impl App {
         // No keyboard yet? Show the last layout from cache instead of a wall of
         // blank keys.
         app.load_last_layout();
+        app.diagnostics.record(
+            "app",
+            "started",
+            &format!(
+                "{} {} first_run={} tools_ready={}",
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                app.show_welcome,
+                app.env.is_ready()
+            ),
+        );
+        if let Some(error) = &app.persist_error {
+            app.diagnostics.record("app", "configuration_error", error);
+        }
         // One background check for a newer release (opt-out in Settings).
         if app.auto_update_check {
+            app.diagnostics.record("update", "check_started", "startup");
             app.update_rx = Some(spawn_update_check());
         }
         app
@@ -1619,24 +1636,56 @@ impl App {
             self.window_title = window_title;
         }
         if let Some(rx) = &self.update_rx {
-            if let Ok(r) = rx.try_recv() {
-                self.update_state = Some(r);
-                self.update_rx = None;
+            match rx.try_recv() {
+                Ok(result) => {
+                    match &result {
+                        UpdateCheck::UpToDate => {
+                            self.diagnostics.record("update", "up_to_date", "")
+                        }
+                        UpdateCheck::Available { tag, .. } => self.diagnostics.record(
+                            "update",
+                            "available",
+                            update::version_label(tag),
+                        ),
+                        UpdateCheck::Error(error) => {
+                            self.diagnostics.record("update", "check_failed", error)
+                        }
+                    }
+                    self.update_state = Some(result);
+                    self.update_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.diagnostics
+                        .record("update", "check_failed", "worker stopped");
+                    self.update_state = Some(UpdateCheck::Error(
+                        "Update check worker stopped unexpectedly".into(),
+                    ));
+                    self.update_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
         #[cfg(target_os = "macos")]
         if let Some(rx) = &self.update_download_rx {
             match rx.try_recv() {
                 Ok(Ok(ready)) => {
+                    self.diagnostics.record(
+                        "update",
+                        "download_verified",
+                        update::version_label(&ready.release_tag),
+                    );
                     self.update_ready = Some(ready);
                     self.update_download_error = None;
                     self.update_download_rx = None;
                 }
                 Ok(Err(error)) => {
+                    self.diagnostics.record("update", "download_failed", &error);
                     self.update_download_error = Some(error);
                     self.update_download_rx = None;
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.diagnostics
+                        .record("update", "download_failed", "worker stopped");
                     self.update_download_error =
                         Some("the update worker stopped unexpectedly".into());
                     self.update_download_rx = None;
@@ -2655,6 +2704,7 @@ fn status_dot(ui: &mut egui::Ui, ok: bool) {
 
 impl Drop for App {
     fn drop(&mut self) {
+        self.diagnostics.record("app", "stopped", "");
         // Build/download/bootloader-wait phases are safe to cancel. A close
         // request during the actual firmware write is intercepted in update(),
         // so Drop must never be the mechanism that interrupts erase/write.

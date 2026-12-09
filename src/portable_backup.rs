@@ -531,6 +531,12 @@ mod tests {
         .unwrap();
         fs::create_dir_all(source.path().join("voice-notes")).unwrap();
         fs::write(source.path().join("voice-notes/private.pem"), b"secret").unwrap();
+        fs::create_dir_all(source.path().join("logs")).unwrap();
+        fs::write(
+            source.path().join("logs/diagnostics.jsonl"),
+            b"diagnostic fixture",
+        )
+        .unwrap();
 
         let archive_dir = tempfile::tempdir().unwrap();
         let archive = archive_dir.path().join("backup.zip");

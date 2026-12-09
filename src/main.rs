@@ -8,6 +8,7 @@ mod cmd_live;
 mod cmd_overlay;
 mod config;
 mod device;
+mod diagnostics;
 mod firmware_state;
 mod geometry;
 mod gui;

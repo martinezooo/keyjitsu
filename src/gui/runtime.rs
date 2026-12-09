@@ -51,13 +51,34 @@ impl App {
                         self.firmware_state = None;
                     }
                     self.connected = Some((model, serial));
+                    self.diagnostics.record(
+                        "device",
+                        "connected",
+                        &format!(
+                            "generation={generation} state={:?} marker={}",
+                            self.device_state_kind(),
+                            self.connected_state_marker().unwrap_or("none")
+                        ),
+                    );
                     self.edit_synced = None;
                     self.push_anim_base();
+                }
+                DevEvent::ConnectionFailed { stage, error } => {
+                    self.diagnostics.record(
+                        "device",
+                        "connection_failed",
+                        &format!("{stage}: {error}"),
+                    );
                 }
                 DevEvent::LayoutLoaded { generation, layout } => {
                     if !layout_event_is_current(self.connection_generation, generation) {
                         continue;
                     }
+                    self.diagnostics.record(
+                        "device",
+                        "layout_loaded",
+                        &format!("generation={generation}"),
+                    );
                     self.layout_error = None;
                     self.layout = Some(*layout);
                     if let Some(profile) = self.profile_state.as_ref() {
@@ -92,6 +113,7 @@ impl App {
                     if !layout_event_is_current(self.connection_generation, generation) {
                         continue;
                     }
+                    self.diagnostics.record("device", "layout_failed", &error);
                     self.layout = None;
                     self.layout_error = Some(error);
                     self.edit_synced = None;
@@ -100,6 +122,11 @@ impl App {
                     if !disconnect_event_is_current(self.connection_generation, generation) {
                         continue;
                     }
+                    self.diagnostics.record(
+                        "device",
+                        "disconnected",
+                        &format!("generation={generation}"),
+                    );
                     self.connected = None;
                     self.connection_generation = None;
                     self.pressed.iter_mut().for_each(|p| *p = false);
@@ -211,6 +238,31 @@ impl App {
         let mut flash_job_finished = false;
         if let Some(rx) = &self.flash_rx {
             while let Ok(s) = rx.try_recv() {
+                match &s {
+                    FlashState::Downloading => {
+                        self.diagnostics.record("flash", "acquiring_image", "")
+                    }
+                    FlashState::WaitingForBootloader => {
+                        self.diagnostics
+                            .record("flash", "waiting_for_bootloader", "")
+                    }
+                    FlashState::Working { phase, .. } => {
+                        if !matches!(&self.flash_state, Some(FlashState::Working { phase: previous, .. }) if previous == phase)
+                        {
+                            self.diagnostics.record("flash", "stage", phase);
+                        }
+                    }
+                    FlashState::Done => self.diagnostics.record("flash", "write_completed", ""),
+                    FlashState::Failed(error) => self.diagnostics.record(
+                        "flash",
+                        if error == "canceled" {
+                            "canceled"
+                        } else {
+                            "failed"
+                        },
+                        error,
+                    ),
+                }
                 self.flash_state = Some(s);
             }
             flash_job_finished = flash_job_terminal(self.flash_state.as_ref());
@@ -275,12 +327,22 @@ impl App {
             for msg in msgs {
                 match msg {
                     BuildMsg::Log(line) => {
+                        self.diagnostics.output("build", &line);
                         self.note_build_phase(&line);
                         self.build_log.push_str(&line);
                         self.build_log.push('\n');
                     }
                     BuildMsg::Built(bin) => {
                         let state_id = self.build_state_id.take();
+                        self.diagnostics.record(
+                            "build",
+                            "completed",
+                            &format!(
+                                "state={} bytes={}",
+                                state_id.as_deref().unwrap_or("none"),
+                                std::fs::metadata(&bin).map(|m| m.len()).unwrap_or(0)
+                            ),
+                        );
                         self.last_build_bin = Some(bin.clone());
                         self.last_build_state_id = state_id.clone();
                         if self.build_flash_after {
@@ -303,6 +365,15 @@ impl App {
                         }
                     }
                     BuildMsg::Failed(e) => {
+                        self.diagnostics.record(
+                            "build",
+                            if e == "canceled" {
+                                "canceled"
+                            } else {
+                                "failed"
+                            },
+                            &e,
+                        );
                         self.build_log.push_str(&format!("✗ {e}\n"));
                         self.build_busy = false;
                         self.build_state_id = None;

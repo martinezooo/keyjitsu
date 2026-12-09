@@ -354,18 +354,20 @@ pub fn run_helper(args: &[String]) -> Result<()> {
         parent_pid > 1 && parent_pid != std::process::id(),
         "invalid parent process id"
     );
+    let mut diagnostics = crate::diagnostics::DiagnosticLog::new();
+    diagnostics.record("update", "helper_waiting_for_exit", "");
     wait_for_original_process(parent_pid)?;
-    install_prepared_app(&source, &destination, true)
+    install_prepared_app(&source, &destination, true)?;
+    diagnostics.record("update", "replacement_completed", "");
+    Ok(())
 }
 
 pub fn log_helper_error(error: &anyhow::Error, args: &[String]) {
-    let log = directories::UserDirs::new()
-        .map(|d| d.home_dir().join("Library/Logs/Keyjitsu-updater.log"));
-    if let Some(path) = log {
-        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(file, "update failed: {error:#}");
-        }
-    }
+    crate::diagnostics::DiagnosticLog::new().record(
+        "update",
+        "helper_failed",
+        &format!("{error:#}"),
+    );
     // The original app remains in place (or is rolled back) on failure.
     if let Some(path) = args.get(1) {
         if Path::new(path).is_dir() {
