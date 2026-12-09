@@ -731,3 +731,233 @@ fn setup_worker_disconnect_recovers_ui() {
     .is_some());
     println!("SETUP_WORKER_DISCONNECT_PASS");
 }
+
+/// Release gate for the actual editor/build path. The test uses a matching
+/// trusted state and an isolated managed environment. USB flash/reconnect
+/// notifications are synthetic; no hardware writer is started. Both real
+/// compiled artifacts and their state records remain available for manual QA.
+#[test]
+#[ignore = "release integration; requires a disposable HOME with managed QMK and a matching state backup"]
+fn release_editor_build_reconnect_and_restore() {
+    let home = qa_home();
+    let serial = std::env::var("KEYJITSU_QA_FIRMWARE_SERIAL").expect("set QA firmware serial");
+    let backup = std::path::PathBuf::from(
+        std::env::var_os("KEYJITSU_QA_STATE_BACKUP").expect("set QA backup file"),
+    );
+    let id = LayoutId::from_serial(&serial).unwrap();
+    let original = crate::portable_backup::matching_firmware_state(&backup, &serial).unwrap();
+    let marker = original.state_id().unwrap();
+    assert!(!original.needs_action_normalization());
+    let saved = config::load_checked().unwrap();
+    assert!(saved.active_profile.is_none());
+    assert!(saved.staged_edits.is_empty() && saved.staged_dances.is_empty());
+    assert!(saved.custom_layer_sets.is_empty() && saved.removed_layer_sets.is_empty());
+    original.restore_matching_backup(&serial).unwrap();
+    config::update(|cfg| {
+        cfg.last_layout = Some(serial.clone());
+        cfg.first_run_pending = false;
+    })
+    .unwrap();
+    let output_dir = home.join("release-qa-artifacts");
+    std::fs::create_dir(&output_dir).unwrap();
+    let mut ui = Harness::new(no_device());
+    assert!(ui.app.env.is_ready() && ui.app.env.managed && ui.app.env.verified);
+    let (device_tx, device_rx) = std::sync::mpsc::channel::<DevEvent>();
+    ui.app.erx = device_rx;
+    let connect = |generation, serial: &str| {
+        device_tx
+            .send(DevEvent::Connected {
+                model: "Voyager".into(),
+                serial: serial.to_string(),
+                generation,
+            })
+            .unwrap();
+    };
+    connect(1, &serial);
+    ui.settle();
+    assert_eq!(
+        ui.app.device_state_kind(),
+        DeviceStateKind::VerifiedFirmware
+    );
+    assert_eq!(ui.app.firmware_state.as_ref(), Some(&original));
+    assert_eq!(ui.app.pending_firmware_count(), 0);
+
+    fn build(ui: &mut Harness, expected: &str, destination: &std::path::Path) {
+        assert!(ui.app.publish_blocker().is_none());
+        ui.app.start_local_build(false);
+        assert!(ui.app.build_busy, "{:?}", ui.app.build_result);
+        assert_eq!(ui.app.build_state_id.as_deref(), Some(expected));
+        let start = Instant::now();
+        while ui.app.build_busy && start.elapsed() < Duration::from_secs(120) {
+            std::thread::sleep(Duration::from_millis(100));
+            ui.settle();
+        }
+        if ui.app.build_busy {
+            ui.app.build_cancel.store(true, Ordering::SeqCst);
+            panic!("release test build timed out");
+        }
+        assert!(
+            matches!(ui.app.build_result, Some(Ok(_))),
+            "{}",
+            ui.app.build_log
+        );
+        assert_eq!(ui.app.last_build_state_id.as_deref(), Some(expected));
+        assert!(!ui.app.flash_in_progress());
+        let bin = ui.app.last_build_bin.as_ref().unwrap();
+        std::fs::copy(bin, destination).unwrap();
+        let image =
+            crate::cmd_flash::acquire_firmware(Some(destination.to_str().unwrap()), false, None)
+                .unwrap();
+        crate::cmd_flash::validate_voyager_flash_pair(0x3297, 0x0791, &image).unwrap();
+        assert!(crate::cmd_flash::validate_voyager_flash_pair(0x3297, 0x1791, &image).is_err());
+        let bytes = std::fs::read(destination).unwrap();
+        let utf16: Vec<u8> = expected.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert!(
+            bytes
+                .windows(expected.len())
+                .any(|w| w == expected.as_bytes())
+                || bytes.windows(utf16.len()).any(|w| w == utf16.as_slice()),
+            "state marker missing from compiled firmware"
+        );
+        println!(
+            "RELEASE_BUILD_PASS elapsed={:.1}s size={}",
+            start.elapsed().as_secs_f32(),
+            bytes.len()
+        );
+    }
+
+    let restore_bin = output_dir.join("restore.bin");
+    build(&mut ui, &marker, &restore_bin);
+    std::fs::write(
+        output_dir.join("restore-state.json"),
+        serde_json::to_vec_pretty(&original).unwrap(),
+    )
+    .unwrap();
+    // Select a plain letter/number outside configured combos, not a layer,
+    // modifier, bootloader or other essential control.
+    let combos = ui.app.combo_member_mask(0);
+    let (key, previous_code) = (0..ui.app.geometry().len())
+        .find_map(|key| {
+            let assignment = ui.app.device_key(0, key)?;
+            if combos[key]
+                || !ui.app.assignment_editable(0, key)
+                || assignment.hold.is_some()
+                || assignment.double_tap.is_some()
+                || assignment.tap_hold.is_some()
+            {
+                return None;
+            }
+            let code = assignment.tap.as_ref()?.qmk_code()?;
+            let plain = code.strip_prefix("KC_")?;
+            (plain.len() == 1 && plain.as_bytes()[0].is_ascii_alphanumeric()).then_some((key, code))
+        })
+        .expect("a plain remappable key");
+    ui.app.edit_slots = [Some("KC_F13".into()), None, None, None];
+    ui.app.stage_slots(0, key);
+    assert_eq!(ui.app.pending_firmware_count(), 1);
+    let staged = config::load_checked().unwrap();
+    assert_eq!(staged.staged_edits.len(), 1);
+    assert_eq!(staged.staged_edits[0].code, "KC_F13");
+    let target = ui.app.desired_firmware_state().unwrap();
+    let target_marker = target.state_id().unwrap();
+    assert_ne!(target_marker, marker);
+    let target_serial = format!("{}/{}~kj{}", id.hash, id.revision, target_marker);
+    let test_bin = output_dir.join("test.bin");
+    build(&mut ui, &target_marker, &test_bin);
+    assert_ne!(
+        std::fs::read(&restore_bin).unwrap(),
+        std::fs::read(&test_bin).unwrap()
+    );
+    assert_eq!(
+        FirmwareState::load_checked(&target_marker).unwrap(),
+        Some(target.clone())
+    );
+    std::fs::write(
+        output_dir.join("test-state.json"),
+        serde_json::to_vec_pretty(&target).unwrap(),
+    )
+    .unwrap();
+
+    fn simulate_flash(ui: &mut Harness, expected: &str) -> std::sync::mpsc::Sender<FlashState> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        ui.app.expected_firmware_generation = ui.app.connection_generation;
+        ui.app.expected_firmware_state = Some(expected.to_string());
+        ui.app.flash_write_completed = false;
+        ui.app.flash_state = None;
+        ui.app.flash_rx = Some(rx);
+        ui.app.build_busy = true;
+        tx
+    }
+    let flash = simulate_flash(&mut ui, &target_marker);
+    flash.send(FlashState::WaitingForBootloader).unwrap();
+    ui.settle();
+    assert!(ui.app.flash_in_progress());
+    flash.send(FlashState::Failed("canceled".into())).unwrap();
+    ui.settle();
+    assert!(!ui.app.flash_in_progress());
+    assert_eq!(ui.app.pending_firmware_count(), 1);
+    assert!(matches!(ui.app.build_result, Some(Err(_))));
+    assert_eq!(config::load_checked().unwrap().staged_edits.len(), 1);
+
+    // Reconnect may arrive before the writer reports completion. An old
+    // firmware marker must not discard the staged edit.
+    let flash = simulate_flash(&mut ui, &target_marker);
+    connect(2, &serial);
+    flash.send(FlashState::Done).unwrap();
+    ui.settle();
+    assert!(matches!(ui.app.build_result, Some(Err(_))));
+    assert_eq!(ui.app.pending_firmware_count(), 1);
+    assert_eq!(ui.app.firmware_state.as_ref(), Some(&original));
+    assert_eq!(config::load_checked().unwrap().staged_edits.len(), 1);
+
+    // A successful write is not enough: only a newer matching connection
+    // confirms the target and removes the applied staged edit.
+    let flash = simulate_flash(&mut ui, &target_marker);
+    flash.send(FlashState::Done).unwrap();
+    ui.settle();
+    assert!(ui.app.flash_write_completed);
+    assert_eq!(ui.app.pending_firmware_count(), 1);
+    device_tx
+        .send(DevEvent::Disconnected { generation: 2 })
+        .unwrap();
+    connect(3, &target_serial);
+    ui.settle();
+    assert!(!ui.app.flash_write_completed);
+    assert!(ui.app.expected_firmware_state.is_none());
+    assert!(matches!(ui.app.build_result, Some(Ok(_))));
+    assert_eq!(
+        ui.app.device_state_kind(),
+        DeviceStateKind::VerifiedFirmware
+    );
+    assert_eq!(ui.app.firmware_state.as_ref(), Some(&target));
+    assert_eq!(ui.app.pending_firmware_count(), 0);
+    assert!(config::load_checked().unwrap().staged_edits.is_empty());
+
+    // Restore the original firmware in the same simulated event model.
+    let flash = simulate_flash(&mut ui, &marker);
+    flash.send(FlashState::Done).unwrap();
+    ui.settle();
+    connect(4, &serial);
+    ui.settle();
+    assert_eq!(ui.app.firmware_state.as_ref(), Some(&original));
+    assert_eq!(ui.app.pending_firmware_count(), 0);
+    assert_eq!(
+        ui.app.device_state_kind(),
+        DeviceStateKind::VerifiedFirmware
+    );
+    assert_eq!(
+        ui.app
+            .device_key(0, key)
+            .unwrap()
+            .tap
+            .unwrap()
+            .qmk_code()
+            .as_deref(),
+        Some(previous_code.as_str())
+    );
+    std::fs::write(output_dir.join("test-info.txt"), format!(
+        "Layer: 0\nVisual key index (zero-based): {key}\nQMK layout position: {}\nOriginal: {previous_code}\nTest: KC_F13\nOriginal marker: {marker}\nTest marker: {target_marker}\n",
+        ui.app.geometry().keys[key].layout_pos
+    )).unwrap();
+    println!("RELEASE_EDITOR_RECONNECT_PASS (simulated USB events; no hardware flash)");
+}

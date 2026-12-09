@@ -110,6 +110,8 @@ The binary is in `target/release/` (`keyjitsu.exe` on Windows). Run it without a
 
 You do not need QMK to view layouts, collect statistics or use RGB effects. On first launch, **Set up Keyjitsu** installs the tools required to compile and apply permanent layout changes. **Continue with limited functionality** keeps layout previews, statistics and live RGB available without firmware setup. On Apple Silicon macOS and x86_64 Linux, **Settings → Firmware build → Set up build environment** prepares a pinned, lightweight Voyager source tree and installs missing QMK/Python and ARM compiler tools privately. GNU make is required. On Windows x86_64, install the official [QMK MSYS](https://msys.qmk.fm/) package once, then select **Recheck** and **Set up build environment**. No separate QMK setup command is needed. See the [macOS setup guide](docs/QMK_MACOS.md) and [managed build environment](docs/QMK_MANAGED.md).
 
+The managed setup can be canceled and retried. To reinstall its pinned components, expand **Build environment details** and select **Repair managed environment**. Existing copies are retained, so repair requires extra disk space.
+
 Keyjitsu downloads and caches the generated Oryx source, applies staged edits, generates tap dances where needed, compiles the firmware and uses [zapp](https://github.com/zsa/zapp) to flash it. Use **Build & flash** only when you are ready to replace the keyboard's firmware. Press the Voyager reset button when prompted and keep it connected during flashing.
 
 ### Device state
@@ -132,6 +134,7 @@ See [the state model](docs/STATE_MODEL.md) for the distinction between device st
 | `keyjitsu heatmap show` | Show usage statistics |
 | `keyjitsu layer set N` | Activate a layer |
 | `keyjitsu rgb set` | Set per-key RGB |
+| `keyjitsu setup-qmk` | Prepare or reuse the build environment; use `--repair` to reinstall managed components |
 | `keyjitsu build-local` | Build firmware locally |
 | `keyjitsu flash <file-or-url>` | Flash a firmware file or Oryx URL |
 | `keyjitsu guard` | Disable the built-in Mac keyboard while a ZSA board is connected |
@@ -140,17 +143,17 @@ Use `keyjitsu --help` or `keyjitsu <command> --help` for arguments and options. 
 
 ## Privacy and storage
 
-Keyjitsu requires no account and does not collect telemetry. It uses the Oryx API to fetch layouts and generated firmware source, and GitHub to check releases and download updates with your permission. Layouts and build source are cached locally.
+Keyjitsu requires no account and does not collect telemetry. It uses the Oryx API to fetch layouts and generated firmware source, and GitHub to check releases and download updates with your permission. Firmware setup also downloads pinned source archives and build tools from GitHub, Arm and Python package distribution services. Layouts and build source are cached locally.
 
 Settings, profiles, heatmaps, cached layouts and firmware-state records live in the platform's user data directory (on macOS, `~/Library/Application Support/keyjitsu/`). Settings can export and restore a portable ZIP backup; conflicting local files are preserved. If a connected Voyager reports a missing Keyjitsu firmware state, use **Restore firmware state…** with a trusted matching ZIP or JSON file. This restores only the matching firmware record, not the rest of the backup, and does not flash the keyboard. The backup excludes unrelated logs and signing material.
 
-On macOS, Keyboard Guard uses `hidutil`, restores the built-in keyboard on disconnect, quit or reboot, and releases it around the lock screen. Some Macs expose separate HID paths that can bypass a remap. Run **Test the guard** in Settings before relying on it.
+On macOS, Keyboard Guard uses `hidutil`, restores the built-in keyboard on disconnect, quit or reboot, and releases it around the lock screen. Some Macs expose separate HID paths that can bypass a remap. Run the **Guard test** in Settings before relying on it.
 
 ## Uninstall
 
 Quit Keyjitsu and remove the app or extracted executable. If you enabled launch at login on macOS, disable it in Settings before removing the app.
 
-To remove your macOS user data as well, delete `~/Library/Application Support/keyjitsu/` after exporting anything you want to keep. On Linux and Windows, remove the corresponding user data directory only if you no longer need your settings and firmware-state records.
+To remove your macOS user data as well, delete `~/Library/Application Support/keyjitsu/` after exporting anything you want to keep. On Linux and Windows, remove the corresponding user data directory only if you no longer need your settings and firmware-state records. The managed build environment is separate: `~/.keyjitsu-qmk/v1` (under the user profile on Windows). Remove it only when you no longer need local compilation. Keep firmware-state backups, including the recovery records under `~/.keyjitsu`.
 
 ## Development and support
 

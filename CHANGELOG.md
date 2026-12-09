@@ -5,6 +5,25 @@ All notable changes to Keyjitsu are documented here. This project follows
 
 ## [Unreleased]
 
+## [0.10.0-beta.9]
+
+### Added
+- Set up the Voyager firmware tools directly from the welcome screen or Settings.
+- Install a pinned QMK source snapshot and private build tools on Apple Silicon macOS and x86_64 Linux. On Windows, reuse QMK MSYS without a separate QMK setup command.
+- Cancel, retry and repair managed build environments.
+- Restore an exact firmware-state record from a matching backup ZIP or JSON file without replacing other settings.
+
+### Changed
+- Put firmware setup and application updates first in Settings.
+- Use shorter status messages and keep technical details in expandable sections.
+- Distinguish a connected keyboard with missing firmware state from a disconnected keyboard.
+- Generate and validate the Voyager DFU suffix without an external dfu-suffix command for managed builds.
+
+### Fixed
+- Prevent update installation during firmware setup, compilation and flashing.
+- Reject incomplete managed source trees, incomplete downloads and invalid firmware state markers.
+- Require the matching Oryx layout before building and preserve unapplied changes when the keyboard reports a different firmware state.
+
 ## [0.10.0-beta.8]
 
 ### Security
