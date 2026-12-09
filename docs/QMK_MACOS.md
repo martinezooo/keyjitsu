@@ -1,8 +1,14 @@
 # QMK on macOS
 
-Keyjitsu can display layouts and collect heatmap data without installing QMK. Compiling your own firmware currently requires QMK and an ARM compiler. Installing the toolchain is a one-time step; subsequent builds reuse it. A managed toolchain installer is planned, but it isn't included in the current release.
+Keyjitsu can display layouts and collect heatmap data without QMK.
 
-The setup below is for a ZSA Voyager running firmware from the `firmware25` branch. Run the commands below in Terminal.
+## Automatic setup (Apple Silicon)
+
+Open **Settings → Firmware build** and select **Set up build environment**. The first setup downloads the pinned Voyager sources and any missing ARM compiler and QMK/Python tools into a private directory under ~/.keyjitsu-qmk/v1. No Homebrew, pipx, Git checkout or shell profile change is necessary for the managed path. A working existing QMK installation is reused.
+
+Apple's Command Line Tools (GNU make) must already be available; if not, install them with xcode-select --install and retry. Setup checks the environment by building the default Voyager firmware, without flashing. Subsequent builds reuse the downloaded environment.
+
+The instructions below are an alternative for users who prefer to manage their own QMK installation.
 
 ## Install on a new Mac
 
@@ -56,7 +62,7 @@ The setup below is for a ZSA Voyager running firmware from the `firmware25` bran
 | `zsh: command not found: qmk` | QMK CLI did not install or `~/.local/bin` is missing from the shell's `PATH`. Try `~/.local/bin/qmk --version`. |
 | `Refusing to load formula ... from untrusted tap` | Don't add a third-party tap for this setup. Use the standard `brew install arm-none-eabi-gcc` formula instead. |
 | `No available formula ... arm-none-eabi-gcc@8` | The older versioned formula isn't required for the basic setup. Use Homebrew core's `arm-none-eabi-gcc` and check that the firmware compiles. |
-| QMK works in Terminal but Keyjitsu says missing | On macOS, launchers may not inherit your shell `PATH`. Recent Keyjitsu versions also check `~/.local/bin` and Homebrew paths directly. Check the QMK CLI, ARM GCC and checkout separately in Settings. |
+| Tools work in Terminal but Keyjitsu says missing | Finder-launched apps may not inherit shell `PATH`. Keyjitsu also checks `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. Recheck `make`, `python3`, ARM GCC and source separately in Settings. |
 | Firmware checkout not detected | Check for `~/qmk_firmware/keyboards/zsa/voyager`. If your checkout is elsewhere, set its path in Keyjitsu Settings. |
 
 The installer should not require administrator privileges for the app itself. Installing Homebrew packages and toolchains is a separate, user-controlled operation.

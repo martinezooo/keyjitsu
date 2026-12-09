@@ -31,6 +31,7 @@ mod macos_overlay;
 mod macos_status;
 #[cfg(target_os = "macos")]
 mod macos_updater;
+mod managed_qmk;
 mod oryx_api;
 mod perf;
 mod platform;
@@ -128,6 +129,12 @@ enum Cmd {
         /// Repeat the step this many times
         #[arg(long, default_value_t = 1)]
         steps: u8,
+    },
+    /// Prepare a private Voyager firmware build environment
+    SetupQmk {
+        /// Use private tools even when system tools exist
+        #[arg(long)]
+        managed: bool,
     },
     /// Build firmware locally from your layout + key remaps (headless QMK)
     BuildLocal {
@@ -344,6 +351,12 @@ fn run(cli: Cli) -> Result<()> {
             }),
             StatusLedAction::Release => kb.send(Command::StatusLedControl(false)),
         }),
+        Cmd::SetupQmk { managed } => {
+            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let dir = managed_qmk::install(managed, &cancel, &|line| println!("{line}"))?;
+            println!("Firmware environment: {}", dir.display());
+            Ok(())
+        }
         Cmd::BuildLocal {
             rev,
             sets,

@@ -72,7 +72,7 @@ impl App {
     }
 
     pub(super) fn flash_last_build(&mut self) {
-        if self.build_busy || self.flash_in_progress() {
+        if self.build_busy || self.setup_busy || self.flash_in_progress() {
             return;
         }
         let Some(bin) = self.last_build_bin.clone() else {
@@ -97,7 +97,7 @@ impl App {
     pub(super) fn start_local_build(&mut self, flash_after: bool) {
         // Don't start a build while one is running, or on top of a flash that's
         // still writing to the device (would spawn a second concurrent flasher).
-        if self.build_busy || self.flash_in_progress() {
+        if self.build_busy || self.setup_busy || self.flash_in_progress() {
             return;
         }
         let Some((_, serial)) = &self.connected else {
@@ -330,6 +330,9 @@ impl App {
     /// The publish bar shows this next to the disabled button so the user never
     /// has to guess.
     pub(super) fn publish_blocker(&self) -> Option<String> {
+        if self.setup_busy {
+            return Some("Managed QMK setup is running.".into());
+        }
         if self.build_busy {
             return Some("A firmware build is already running.".into());
         }
@@ -353,7 +356,13 @@ impl App {
         if !self.env.is_ready() {
             let mut missing = Vec::new();
             if !self.env.qmk_cli {
-                missing.push("qmk CLI");
+                missing.push("QMK build tools");
+            }
+            if self.env.managed && !self.env.make {
+                missing.push("make");
+            }
+            if self.env.managed && !self.env.verified {
+                missing.push("setup verification");
             }
             if !self.env.arm_gcc {
                 missing.push("arm-gcc");
@@ -542,7 +551,7 @@ impl App {
         // `which` processes, so never do it per frame).
         ui.horizontal(|ui| {
             status_dot(ui, self.env.qmk_cli);
-            ui.label(RichText::new("qmk CLI").color(pal::TEXT_MUTED));
+            ui.label(RichText::new("QMK build tools").color(pal::TEXT_MUTED));
             ui.add_space(10.0);
             status_dot(ui, self.env.firmware_dir.is_some());
             ui.label(RichText::new("qmk_firmware tree").color(pal::TEXT_MUTED));
@@ -562,27 +571,61 @@ impl App {
             );
         }
 
-        if !self.env.is_ready() {
-            egui::CollapsingHeader::new(RichText::new("Setup guide").color(pal::AMBER))
+        if self.setup_busy || !self.env.is_ready() {
+            egui::CollapsingHeader::new(RichText::new("Managed setup").color(pal::AMBER))
                 .default_open(true)
                 .show(ui, |ui| {
-                    if !self.env.qmk_cli {
-                        ui.label("1. Install the QMK CLI:");
-                        ui.code("pip3 install qmk   # or: brew install qmk/qmk/qmk");
-                    }
-                    if self.env.firmware_dir.is_none() {
-                        ui.label("2. Fetch ZSA's firmware tree (one-time):");
-                        ui.code("qmk setup zsa/qmk_firmware -b firmware25");
-                    }
+                    ui.label("One-time setup: download lightweight Voyager sources and any missing build tools. No sudo, system PATH changes or flashing.");
                     ui.horizontal(|ui| {
-                        if ui.button("↻ Recheck setup").clicked() {
+                        if ui
+                            .add_enabled(
+                                crate::managed_qmk::supported() && !self.setup_busy && !self.build_busy && !self.flash_in_progress(),
+                                egui::Button::new("Set up build environment"),
+                            )
+                            .clicked()
+                        {
+                            self.start_managed_setup();
+                        }
+                        if self.setup_busy {
+                            ui.spinner();
+                            if ui.button("Cancel").clicked() {
+                                self.setup_cancel.store(true, Ordering::SeqCst);
+                            }
+                        }
+                        if ui.button("↻ Recheck").clicked() && !self.setup_busy {
                             self.env = localbuild::detect_env();
                         }
                     });
+                    if !crate::managed_qmk::supported() {
+                        ui.weak("Automatic setup is not available on this platform. An existing QMK installation can still be used.");
+                        ui.hyperlink_to("Manual QMK installation guide", "https://github.com/martinezooo/keyjitsu/blob/master/docs/QMK_MACOS.md");
+                    } else if !self.env.make {
+                        ui.colored_label(pal::AMBER, "GNU make is required (Apple Command Line Tools on macOS).");
+                        #[cfg(target_os = "macos")]
+                        if ui.button("Install Apple Command Line Tools…").clicked() {
+                            if let Err(e) = std::process::Command::new("/usr/bin/xcode-select").arg("--install").spawn() {
+                                self.setup_result = Some(Err(format!("Could not start Apple installer: {e}")));
+                            }
+                        }
+                    }
+                    if let Some(result) = &self.setup_result {
+                        match result {
+                            Ok(message) => { ui.colored_label(pal::GREEN, message); }
+                            Err(message) => { ui.colored_label(pal::RED, message); }
+                        }
+                    }
+                    if !self.setup_log.is_empty() {
+                        egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
+                            ui.label(RichText::new(&self.setup_log).monospace().size(11.0).color(pal::TEXT_MUTED));
+                        });
+                    }
                 });
             return;
         }
 
+        if let Some(Ok(message)) = &self.setup_result {
+            ui.colored_label(pal::GREEN, message);
+        }
         // Ready - power-user actions. Everything here runs locally; the only
         // network is an anonymous read of the generated QMK source.
         ui.add_space(4.0);
@@ -716,6 +759,58 @@ impl App {
         }
         ui.add_space(2.0);
         ui.weak("To flash: keyjitsu waits for the bootloader - press the Voyager's reset button when prompted, and don't unplug it while it writes.");
+    }
+
+    fn start_managed_setup(&mut self) {
+        if self.setup_busy || self.build_busy || self.flash_in_progress() {
+            return;
+        }
+        self.setup_busy = true;
+        self.setup_log.clear();
+        self.setup_result = None;
+        self.setup_cancel = Arc::new(AtomicBool::new(false));
+        self.setup_rx = Some(crate::managed_qmk::spawn_setup(
+            self.setup_cancel.clone(),
+            self.egui_ctx.clone(),
+        ));
+    }
+
+    pub(super) fn poll_managed_setup(&mut self) {
+        let messages: Vec<_> = self
+            .setup_rx
+            .as_ref()
+            .map(|rx| rx.try_iter().collect())
+            .unwrap_or_default();
+        for message in messages {
+            match message {
+                crate::managed_qmk::SetupMsg::Log(line) => {
+                    self.setup_log.push_str(&line);
+                    self.setup_log.push('\n');
+                }
+                crate::managed_qmk::SetupMsg::Ready(path) => {
+                    self.setup_busy = false;
+                    self.setup_rx = None;
+                    self.env = localbuild::detect_env();
+                    let suffix = if self.env.is_ready() {
+                        "Tools and source verified; local builds are ready."
+                    } else {
+                        "Pinned source verified. Install the remaining tool shown above."
+                    };
+                    let message = format!("{} {suffix}", path.display());
+                    self.setup_result = Some(if self.env.is_ready() {
+                        Ok(message)
+                    } else {
+                        Err(message)
+                    });
+                }
+                crate::managed_qmk::SetupMsg::Failed(error) => {
+                    self.setup_busy = false;
+                    self.setup_rx = None;
+                    self.env = localbuild::detect_env();
+                    self.setup_result = Some(Err(error));
+                }
+            }
+        }
     }
 
     pub(super) fn flash_controls(&mut self, ui: &mut egui::Ui) {

@@ -60,19 +60,25 @@ pub struct BuildSpec {
 /// What the local toolchain looks like right now.
 pub struct BuildEnv {
     pub qmk_cli: bool,
+    pub make: bool,
+    pub managed: bool,
+    pub verified: bool,
     pub arm_gcc: bool,
     pub firmware_dir: Option<PathBuf>,
 }
 
 impl BuildEnv {
     pub fn is_ready(&self) -> bool {
-        self.qmk_cli && self.arm_gcc && self.firmware_dir.is_some()
+        self.qmk_cli
+            && self.arm_gcc
+            && self.firmware_dir.is_some()
+            && (!self.managed || (self.make && self.verified))
     }
 }
 
 /// Finder-launched apps often lack ~/.local/bin (pipx) and Homebrew in PATH.
 /// Probe the usual macOS locations without requiring a shell profile.
-fn tool_path(cmd: &str) -> Option<PathBuf> {
+pub(crate) fn system_tool_path(cmd: &str) -> Option<PathBuf> {
     let mut search_dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|paths| std::env::split_paths(&paths).collect())
         .unwrap_or_default();
@@ -86,9 +92,20 @@ fn tool_path(cmd: &str) -> Option<PathBuf> {
     ]);
     search_dirs
         .into_iter()
-        .map(|dir| dir.join(cmd))
+        .flat_map(|dir| {
+            let path = dir.join(cmd);
+            #[cfg(target_os = "windows")]
+            {
+                [path, dir.join(format!("{cmd}.exe"))]
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                [path]
+            }
+        })
         .find(|candidate| {
             candidate.is_file()
+                && system_probe_allowed(cmd, candidate)
                 && Command::new(candidate)
                     .arg("--version")
                     .stdout(Stdio::null())
@@ -99,7 +116,23 @@ fn tool_path(cmd: &str) -> Option<PathBuf> {
         })
 }
 
-fn build_tool_path() -> std::ffi::OsString {
+// Avoid triggering the system developer-tools installation dialog just by
+// opening Settings on a fresh Mac.
+fn system_probe_allowed(cmd: &str, path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    if cmd == "make" && path == Path::new("/usr/bin/make") {
+        return Command::new("/usr/bin/xcode-select")
+            .arg("-p")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+    }
+    let _ = (cmd, path);
+    true
+}
+
+pub(crate) fn build_tool_path(managed: bool) -> std::ffi::OsString {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|paths| std::env::split_paths(&paths).collect())
         .unwrap_or_default();
@@ -108,34 +141,88 @@ fn build_tool_path() -> std::ffi::OsString {
     }
     dirs.push(PathBuf::from("/opt/homebrew/bin"));
     dirs.push(PathBuf::from("/usr/local/bin"));
+    if managed {
+        let mut preferred = crate::managed_qmk::bin_dirs();
+        preferred.extend(dirs);
+        dirs = preferred;
+    }
     std::env::join_paths(dirs).unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
 }
 
-/// Where `qmk setup` clones the firmware by default, plus a couple of common
-/// spots. Honors a saved override in the config.
+/// Preserve explicitly configured and existing QMK installations. Only
+/// app-owned downloaded sources are tied to the pinned managed revision.
 pub fn detect_env() -> BuildEnv {
     let cfg = crate::config::load();
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(dir) = cfg.qmk_firmware_dir {
-        candidates.push(PathBuf::from(dir));
-    }
+    let explicit = cfg
+        .qmk_firmware_dir
+        .map(PathBuf::from)
+        .filter(|p| is_qmk_tree(p));
+    let managed = crate::managed_qmk::firmware_dir()
+        .ok()
+        .filter(|p| crate::managed_qmk::verify_source(p));
+    let mut candidates = Vec::new();
     if let Some(home) = directories::UserDirs::new().map(|u| u.home_dir().to_path_buf()) {
         candidates.push(home.join("qmk_firmware"));
         candidates.push(home.join("Documents/qmk_firmware"));
         candidates.push(home.join("src/qmk_firmware"));
     }
-    let firmware_dir = candidates.into_iter().find(|p| is_qmk_tree(p));
-
+    let system_qmk = system_tool_path("qmk").is_some();
+    let system_arm = system_tool_path("arm-none-eabi-gcc").is_some();
+    let legacy = candidates.into_iter().find(|p| is_qmk_tree(p));
+    let firmware_dir = if system_qmk && system_arm {
+        explicit.clone()
+    } else {
+        None
+    }
+    .or_else(|| {
+        if system_qmk && system_arm {
+            legacy.clone().or(managed.clone())
+        } else {
+            managed.clone().or(explicit).or(legacy)
+        }
+    });
+    let managed = firmware_dir
+        .as_ref()
+        .is_some_and(|p| crate::managed_qmk::verify_source(p));
     BuildEnv {
-        qmk_cli: tool_path("qmk").is_some(),
-        arm_gcc: tool_path("arm-none-eabi-gcc").is_some(),
+        qmk_cli: if managed {
+            tool_path("qmk", true).is_some()
+        } else {
+            system_qmk
+        },
+        arm_gcc: if managed {
+            tool_path("arm-none-eabi-gcc", true).is_some()
+        } else {
+            system_arm
+        },
+        make: system_tool_path("make").is_some(),
+        managed,
+        verified: !managed || crate::managed_qmk::verified(),
         firmware_dir,
     }
 }
 
-fn is_qmk_tree(p: &Path) -> bool {
-    // A real checkout has the Voyager keyboard directory.
-    p.join("keyboards/zsa/voyager").is_dir()
+pub(crate) fn tool_path(cmd: &str, managed: bool) -> Option<PathBuf> {
+    if managed {
+        for dir in crate::managed_qmk::bin_dirs() {
+            let candidate = dir.join(cmd);
+            if candidate.is_file()
+                && Command::new(&candidate)
+                    .arg("--version")
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success())
+            {
+                return Some(candidate);
+            }
+        }
+    }
+    system_tool_path(cmd)
+}
+
+pub(crate) fn is_qmk_tree(p: &Path) -> bool {
+    p.join("Makefile").is_file() && p.join("keyboards/zsa/voyager").is_dir()
 }
 
 // ---------------------------------------------------------------------------
@@ -188,15 +275,17 @@ pub fn build(spec: &BuildSpec, cancel: &Arc<AtomicBool>, log: &dyn Fn(String)) -
     let glow = spec.glow.as_slice();
     let firmware_serial = spec.firmware_serial.as_deref();
     let env = detect_env();
-    let firmware = env
-        .firmware_dir
-        .ok_or_else(|| anyhow!("no qmk_firmware checkout found - run `qmk setup` (see Tools)"))?;
-    if !env.qmk_cli {
-        bail!("the `qmk` CLI isn't installed - see Tools for setup");
+    if !env.is_ready() {
+        bail!("Firmware build environment incomplete. Open Settings → Firmware build and prepare local QMK.");
     }
-    if !env.arm_gcc {
-        bail!("the ARM GCC toolchain isn't installed - see Tools for setup");
-    }
+    let managed = env.managed;
+    let firmware = env.firmware_dir.context("firmware source is missing")?;
+    // The setup and a managed build must not modify the same source tree.
+    let _managed_lock = if managed {
+        Some(crate::managed_qmk::lock_environment()?)
+    } else {
+        None
+    };
 
     log(format!(
         "Fetching generated source for revision {revision}…"
@@ -375,17 +464,18 @@ pub fn build(spec: &BuildSpec, cancel: &Arc<AtomicBool>, log: &dyn Fn(String)) -
     let bin = firmware.join("zsa_voyager_keyjitsu.bin");
     clear_build_artifact(&bin)?;
 
-    log("Compiling with qmk (this can take a minute)…".into());
-    let qmk =
-        tool_path("qmk").ok_or_else(|| anyhow!("QMK CLI was not found; see docs/QMK_MACOS.md"))?;
-    run_streamed(
-        Command::new(qmk)
-            .current_dir(&firmware)
-            .env("PATH", build_tool_path())
-            .args(["compile", "-kb", "zsa/voyager", "-km", "keyjitsu"]),
-        cancel,
-        log,
-    )?;
+    log("Compiling Voyager firmware…".into());
+    let qmk = tool_path("qmk", managed).context("QMK CLI was not found")?;
+    let mut command = Command::new(qmk);
+    command
+        .current_dir(&firmware)
+        .env("PATH", build_tool_path(managed))
+        .args(["compile", "-kb", "zsa/voyager", "-km", "keyjitsu"]);
+    if managed {
+        crate::managed_qmk::configure_qmk(&mut command, &firmware)?;
+        command.args(["-e", "SKIP_GIT=yes"]);
+    }
+    run_streamed(&mut command, cancel, log)?;
 
     if !bin.is_file() {
         bail!("compile finished but {} was not produced", bin.display());
@@ -675,7 +765,16 @@ fn finish_log_readers(
     Ok(())
 }
 
-fn run_streamed(cmd: &mut Command, cancel: &Arc<AtomicBool>, log: &dyn Fn(String)) -> Result<()> {
+pub(crate) fn run_streamed(
+    cmd: &mut Command,
+    cancel: &AtomicBool,
+    log: &dyn Fn(String),
+) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     let mut child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -716,6 +815,17 @@ fn run_streamed(cmd: &mut Command, cancel: &Arc<AtomicBool>, log: &dyn Fn(String
                 .context("checking qmk compile before cancellation")?
                 .is_none()
             {
+                #[cfg(unix)]
+                {
+                    // Kill the isolated child process group, including make/compiler children.
+                    let result = unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+                    if result != 0
+                        && std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+                    {
+                        child.kill().context("terminating build process")?;
+                    }
+                }
+                #[cfg(not(unix))]
                 child.kill().context("terminating qmk compile")?;
                 child.wait().context("waiting for canceled qmk compile")?;
             }
@@ -746,16 +856,20 @@ mod tests {
 
     #[test]
     fn build_environment_requires_cli_compiler_and_checkout() {
-        let env = |qmk_cli, arm_gcc, firmware_dir| BuildEnv {
+        let env = |qmk_cli, arm_gcc, firmware_dir, managed, make| BuildEnv {
             qmk_cli,
             arm_gcc,
             firmware_dir,
+            managed,
+            verified: true,
+            make,
         };
-
-        assert!(env(true, true, Some(PathBuf::from("/qmk"))).is_ready());
-        assert!(!env(false, true, Some(PathBuf::from("/qmk"))).is_ready());
-        assert!(!env(true, false, Some(PathBuf::from("/qmk"))).is_ready());
-        assert!(!env(true, true, None).is_ready());
+        assert!(env(true, true, Some(PathBuf::from("/qmk")), false, false).is_ready());
+        assert!(!env(false, true, Some(PathBuf::from("/qmk")), false, true).is_ready());
+        assert!(!env(true, false, Some(PathBuf::from("/qmk")), false, true).is_ready());
+        assert!(!env(true, true, None, false, true).is_ready());
+        assert!(!env(true, true, Some(PathBuf::from("/qmk")), true, false).is_ready());
+        assert!(env(true, true, Some(PathBuf::from("/qmk")), true, true).is_ready());
     }
 
     #[test]

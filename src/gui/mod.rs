@@ -330,6 +330,11 @@ struct App {
     last_build_bin: Option<std::path::PathBuf>,
     last_build_state_id: Option<String>,
     build_cancel: Arc<AtomicBool>,
+    setup_rx: Option<Receiver<crate::managed_qmk::SetupMsg>>,
+    setup_busy: bool,
+    setup_log: String,
+    setup_result: Option<Result<String, String>>,
+    setup_cancel: Arc<AtomicBool>,
     /// Build/flash progress modal: open, current phase, 0..1 progress, and a
     /// running count of compiled files (for the compile-band estimate).
     build_open: bool,
@@ -1003,6 +1008,11 @@ impl App {
             last_build_bin: None,
             last_build_state_id: None,
             build_cancel: Arc::new(AtomicBool::new(false)),
+            setup_rx: None,
+            setup_busy: false,
+            setup_log: String::new(),
+            setup_result: None,
+            setup_cancel: Arc::new(AtomicBool::new(false)),
             flash_cancel: Arc::new(AtomicBool::new(false)),
             flash_close_blocked: false,
             env: localbuild::detect_env(),
@@ -1908,6 +1918,7 @@ impl App {
         });
 
         self.ui_picker(ctx);
+        self.poll_managed_setup();
         self.ui_build_modal(ctx);
 
         // The sidebar lock pins the real overlay. Otherwise normal per-layer
@@ -2630,6 +2641,7 @@ impl Drop for App {
         // request during the actual firmware write is intercepted in update(),
         // so Drop must never be the mechanism that interrupts erase/write.
         self.build_cancel.store(true, Ordering::SeqCst);
+        self.setup_cancel.store(true, Ordering::SeqCst);
         self.flash_cancel.store(true, Ordering::SeqCst);
 
         if let Some(h) = &mut self.heat {
