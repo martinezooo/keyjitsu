@@ -53,21 +53,6 @@ impl Harness {
         }
         self.settle()
     }
-
-    fn scroll(&mut self) -> egui::FullOutput {
-        let pos = Pos2::new(self.screen.width() * 0.6, self.screen.height() * 0.75);
-        self.frame(vec![InputEvent::PointerMoved(pos)]);
-        self.frame(vec![InputEvent::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: Vec2::new(0.0, -340.0),
-            modifiers: egui::Modifiers::NONE,
-        }]);
-        for _ in 0..8 {
-            self.frame(vec![]);
-            std::thread::sleep(Duration::from_millis(12));
-        }
-        self.settle()
-    }
 }
 
 fn collect_text(shape: &Shape, clip: Rect, output: &mut Vec<(String, Rect)>) {
@@ -156,12 +141,12 @@ fn first_run_skip_is_persistent() {
     assert!(find_text(
         &output,
         ui.screen,
-        "Required to remap keys, add layers and apply permanent layout changes."
+        "Required to apply key and layer changes."
     )
     .is_some());
-    assert!(visible_text(&output, ui.screen).iter().any(
-        |(label, _)| label.contains("Layout previews, heatmaps and live RGB remain available.")
-    ));
+    assert!(visible_text(&output, ui.screen)
+        .iter()
+        .any(|(label, _)| label.contains("Previews, heatmaps and live RGB remain available.")));
     assert!(find_text(&output, ui.screen, "Firmware tools (optional)").is_none());
     let skip = find_text(&output, ui.screen, "Continue with limited functionality")
         .expect("skip must be visible at minimum window size");
@@ -326,6 +311,8 @@ fn first_run_restart_check() {
         assert!(ui.app.env.managed && ui.app.env.verified);
         assert!(home.join(".keyjitsu-qmk/v1/verified").is_file());
     } else {
+        ui.screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(980.0, 600.0));
+        let output = ui.settle();
         let settings = visible_text(&output, ui.screen)
             .into_iter()
             .find(|(label, _)| label.ends_with("  Settings"))
@@ -334,19 +321,115 @@ fn first_run_restart_check() {
             .center();
         let mut output = ui.click(settings);
         assert!(matches!(ui.app.tab, Tab::Tools));
-        let mut setup = find_text(&output, ui.screen, "Set up build environment");
-        for _ in 0..6 {
-            if setup.is_some() {
+        log_visible(&output, ui.screen, "COMPACT SETTINGS AT MINIMUM SIZE");
+        let setup = find_text(&output, ui.screen, "Set up build environment");
+        assert!(setup.is_some(), "setup must be visible without scrolling");
+        assert!(
+            find_text(&output, ui.screen, "Check for updates").is_some(),
+            "update check must be visible without scrolling"
+        );
+        let details = find_text(&output, ui.screen, "Build environment details")
+            .expect("toolchain details must be discoverable");
+        assert!(find_text(&output, ui.screen, "ARM compiler").is_none());
+        output = ui.click(details);
+        for _ in 0..15 {
+            if find_text(&output, ui.screen, "ARM compiler").is_some() {
                 break;
             }
-            output = ui.scroll();
-            setup = find_text(&output, ui.screen, "Set up build environment");
+            std::thread::sleep(Duration::from_millis(15));
+            output = ui.settle();
         }
-        assert!(
-            setup.is_some(),
-            "skipping must not remove access to setup in Settings"
-        );
+        assert!(find_text(&output, ui.screen, "ARM compiler").is_some());
+        println!("COMPACT_SETTINGS_PASS");
         assert!(!home.join(".keyjitsu-qmk").exists());
     }
     println!("FIRST_RUN_RESTART_PASS ready={ready}");
+}
+
+/// Test the actual disabled update control; the candidate is deliberately
+/// nonexistent and cannot modify an installed app even if this test regresses.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "GUI integration; requires an empty disposable HOME"]
+fn update_button_blocks_firmware_operations() {
+    let home = disposable_home();
+    let mut ui = Harness::new(no_device());
+    ui.app.update_rx = None;
+    ui.app.update_state = None;
+    ui.app.update_ready = Some(crate::macos_updater::PreparedUpdate {
+        staged_app: home.join("nonexistent-candidate.app"),
+        target_app: home.join("nonexistent-target.app"),
+        release_tag: "signed-macos-v0.10.0-beta.9-abc1234".into(),
+    });
+
+    fn frame(ui: &mut Harness, events: Vec<InputEvent>) -> egui::FullOutput {
+        let input = RawInput {
+            screen_rect: Some(ui.screen),
+            max_texture_side: Some(4096),
+            time: Some(ui.started.elapsed().as_secs_f64()),
+            events,
+            ..Default::default()
+        };
+        let app = &mut ui.app;
+        ui.ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.ui_app_card(ui));
+        })
+    }
+
+    for (setup, build, flash, reason) in [
+        (true, false, false, "Finish firmware setup before updating."),
+        (
+            false,
+            true,
+            false,
+            "Finish building firmware before updating.",
+        ),
+        (
+            false,
+            false,
+            true,
+            "Finish flashing firmware before updating.",
+        ),
+    ] {
+        ui.app.setup_busy = setup;
+        ui.app.build_busy = build;
+        ui.app.flash_state = flash.then_some(FlashState::WaitingForBootloader);
+        // flash_in_progress uses the receiver as well as the current phase.
+        let (_sender, receiver) = std::sync::mpsc::channel::<FlashState>();
+        ui.app.flash_rx = flash.then_some(receiver);
+        frame(&mut ui, vec![]);
+        let output = frame(&mut ui, vec![]);
+        assert!(find_text(&output, ui.screen, reason).is_some());
+        let pos = find_text(&output, ui.screen, "Install update and restart")
+            .expect("update action remains visible while blocked");
+        frame(&mut ui, vec![InputEvent::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                &mut ui,
+                vec![InputEvent::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        assert!(
+            ui.app.update_download_error.is_none(),
+            "blocked button invoked installer"
+        );
+        assert!(!ui.app.tray_quit_armed);
+        println!("UPDATE_BLOCKED: {reason}");
+    }
+
+    ui.app.setup_busy = false;
+    ui.app.build_busy = false;
+    ui.app.flash_state = None;
+    ui.app.flash_rx = None;
+    let output = frame(&mut ui, vec![]);
+    assert!(find_text(&output, ui.screen, "Install update and restart").is_some());
+    assert!(!visible_text(&output, ui.screen)
+        .iter()
+        .any(|(s, _)| s.contains("before updating.")));
+    println!("UPDATE_GUARD_GUI_PASS");
 }

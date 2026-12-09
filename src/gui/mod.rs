@@ -1908,11 +1908,7 @@ impl App {
                         let h = ui.available_height();
                         egui::ScrollArea::vertical().show(ui, |ui| {
                             centered_page(ui, 1120.0, |ui| {
-                                page_header(
-                                    ui,
-                                    "Heatmap",
-                                    "See which physical keys you use most, across all layers or one layer.",
-                                );
+                                page_header(ui, "Heatmap", "");
                                 self.ui_heatmap(ui, (h - 58.0).max(180.0));
                             });
                         });

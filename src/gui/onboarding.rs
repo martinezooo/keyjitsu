@@ -35,32 +35,24 @@ impl App {
             });
             match self.device_state_kind() {
                 DeviceStateKind::OfflineSnapshot => {
-                    ui.label("Plug in the keyboard and quit Keymapp, or explore the default layout offline.");
+                    ui.label("Connect Voyager and quit Keymapp, or continue offline.");
                 }
                 DeviceStateKind::MissingFirmwareState => {
-                    ui.colored_label(
-                        pal::AMBER,
-                        "This Voyager has Keyjitsu firmware, but its saved state is missing.",
-                    );
-                    ui.label("Restore your portable backup in Settings to recover custom changes. Building stays blocked until the device state is known.");
+                    ui.colored_label(pal::AMBER, "Saved firmware state missing.");
+                    ui.label("Restore a portable backup in Settings to enable firmware builds.");
                 }
                 DeviceStateKind::UnknownDeviceIdentity => {
-                    ui.colored_label(
-                        pal::AMBER,
-                        "The connected firmware could not be identified.",
-                    );
-                    ui.label("Keyjitsu will not overwrite an unknown firmware state.");
+                    ui.colored_label(pal::AMBER, "Unknown firmware state.");
+                    ui.label("Building is blocked to protect your layout.");
                 }
-                _ => {
-                    ui.label("Your keyboard is ready to explore.");
-                }
+                _ => {}
             }
 
             ui.add_space(18.0);
             ui.separator();
             ui.add_space(12.0);
             ui.label(RichText::new("Firmware setup").strong().size(16.0));
-            ui.label("Required to remap keys, add layers and apply permanent layout changes.");
+            ui.label("Required to apply key and layer changes.");
             ui.add_space(8.0);
             if self.env.is_ready() && !self.setup_busy {
                 ui.horizontal(|ui| {
@@ -72,15 +64,15 @@ impl App {
                     );
                 });
                 if self.env.managed {
-                    ui.weak("The local build environment is verified and will be reused.");
+                    ui.weak("Verified local environment.");
                 } else {
-                    ui.weak("Your existing QMK environment will be reused.");
+                    ui.weak("Using existing QMK tools.");
                 }
             } else {
                 if cfg!(target_os = "windows") {
                     ui.weak("One-time setup. QMK MSYS is required on Windows.");
                 } else {
-                    ui.weak("One-time setup. About 250–300 MB to download, around 1.5 GB on disk. Existing tools are reused.");
+                    ui.weak("First setup: ~250–300 MB download · ~1.5 GB on disk.");
                 }
                 ui.weak("Setup does not flash your keyboard.");
                 self.ui_managed_setup(ui, "Set up Keyjitsu");
@@ -112,7 +104,7 @@ impl App {
                     self.egui_ctx.request_repaint();
                 }
                 if !self.env.is_ready() {
-                    ui.weak("Layout previews, heatmaps and live RGB remain available. Finish setup later in Settings → Firmware build.");
+                    ui.weak("Previews, heatmaps and live RGB remain available. Set up later in Settings → Firmware build.");
                 }
             }
         });

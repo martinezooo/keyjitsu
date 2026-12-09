@@ -340,17 +340,14 @@ impl App {
             return Some("Flashing is in progress.".into());
         }
         if self.connected.is_none() {
-            return Some(
-                "Keyboard not connected. Plug in the Voyager (and quit Keymapp) to publish.".into(),
-            );
+            return Some("Connect Voyager and quit Keymapp.".into());
         }
         if matches!(
             self.device_state_kind(),
             DeviceStateKind::MissingFirmwareState | DeviceStateKind::UnknownDeviceIdentity
         ) {
             return Some(
-                "Device firmware state is unknown, so building is paused to avoid overwriting it."
-                    .into(),
+                "Unknown firmware state. Restore a matching backup before building.".into(),
             );
         }
         if !self.env.is_ready() {
@@ -371,7 +368,7 @@ impl App {
                 missing.push("qmk_firmware tree");
             }
             return Some(format!(
-                "Local QMK toolchain incomplete (missing: {}). See Settings → Firmware build.",
+                "Firmware setup required. Missing: {}. See Settings → Firmware build.",
                 missing.join(", ")
             ));
         }
@@ -405,28 +402,44 @@ impl App {
 
         ui.horizontal(|ui| {
             let (title, detail, color) = if flashing {
-                ("Writing firmware", "Keep Keyjitsu open and the keyboard connected.", pal::AMBER)
+                (
+                    "Writing firmware",
+                    "Keep Keyjitsu open and the keyboard connected.",
+                    pal::AMBER,
+                )
             } else if unknown_state {
                 (
                     "Device state unknown",
-                    "Building is paused so an unknown firmware state cannot be overwritten.",
+                    "Restore a matching backup before building.",
                     pal::AMBER,
                 )
             } else if pending > 0 {
                 match &blocker {
-                    Some(reason) => ("Draft ready · can't publish yet", reason.as_str(), pal::AMBER),
+                    Some(reason) => ("Draft ready · action required", reason.as_str(), pal::AMBER),
                     None => (
                         "Draft ready",
-                        "Changed keys glow orange on the map. Review them, then publish to the keyboard.",
+                        "Review changes before publishing.",
                         pal::AMBER,
                     ),
                 }
             } else if self.firmware_state_verified() {
-                ("Keyboard is up to date", "No unpublished firmware changes.", pal::GREEN)
+                (
+                    "Keyboard is up to date",
+                    "No unpublished firmware changes.",
+                    pal::GREEN,
+                )
             } else if self.device_state_kind() == DeviceStateKind::RecoveredLocalBuild {
-                ("Local state restored", "No unpublished firmware changes.", pal::GREEN)
+                (
+                    "Local state restored",
+                    "No unpublished firmware changes.",
+                    pal::GREEN,
+                )
             } else {
-                ("No unpublished changes", "Select a key or layer to start editing.", pal::TEXT_MUTED)
+                (
+                    "No unpublished changes",
+                    "Select a key or layer to start editing.",
+                    pal::TEXT_MUTED,
+                )
             };
 
             status_dot(ui, color == pal::GREEN);
@@ -435,7 +448,10 @@ impl App {
             let text_w = (ui.available_width() - 400.0).max(180.0);
             ui.vertical(|ui| {
                 ui.set_max_width(text_w);
-                ui.add(egui::Label::new(RichText::new(title).strong().size(12.5).color(color)).truncate());
+                ui.add(
+                    egui::Label::new(RichText::new(title).strong().size(12.5).color(color))
+                        .truncate(),
+                );
                 ui.add(
                     egui::Label::new(RichText::new(detail).size(10.5).color(pal::TEXT_DIM))
                         .truncate(),
@@ -457,7 +473,7 @@ impl App {
                         .strong()
                         .color(pal::AMBER),
                     )
-                    .on_hover_text("Jump to the changed key (click again for the next one). Changed keys glow orange on the map.");
+                    .on_hover_text("Jump to the next changed key.");
                 if review.clicked() {
                     let targets: Vec<_> = pending_items.iter().filter_map(|c| c.target).collect();
                     if !targets.is_empty() {
@@ -483,10 +499,13 @@ impl App {
                         match change.target {
                             Some(target) => {
                                 if ui
-                                    .add(egui::Button::new(
-                                        RichText::new(format!("• {}", change.label))
-                                            .color(pal::TEXT_MUTED),
-                                    ).frame(false))
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(format!("• {}", change.label))
+                                                .color(pal::TEXT_MUTED),
+                                        )
+                                        .frame(false),
+                                    )
                                     .clicked()
                                 {
                                     jump = Some(target);
@@ -528,7 +547,9 @@ impl App {
                         .add_enabled(
                             ready,
                             egui::Button::new(
-                                RichText::new("Build & flash").strong().color(Color32::WHITE),
+                                RichText::new("Build & flash")
+                                    .strong()
+                                    .color(Color32::WHITE),
                             )
                             .fill(pal::VIOLET)
                             .min_size(egui::vec2(126.0, 32.0)),
@@ -547,73 +568,37 @@ impl App {
     }
 
     pub(super) fn ui_localbuild(&mut self, ui: &mut egui::Ui) {
-        // Uses the cached env - recompute only on demand (each check spawns
-        // `which` processes, so never do it per frame).
-        ui.horizontal(|ui| {
-            status_dot(ui, self.env.qmk_cli);
-            ui.label(RichText::new("QMK build tools").color(pal::TEXT_MUTED));
-            ui.add_space(10.0);
-            status_dot(ui, self.env.firmware_dir.is_some());
-            ui.label(RichText::new("qmk_firmware tree").color(pal::TEXT_MUTED));
-            ui.add_space(10.0);
-            status_dot(ui, self.env.arm_gcc);
-            ui.label(RichText::new("arm-gcc").color(pal::TEXT_MUTED));
-            ui.add_space(10.0);
-            status_dot(ui, self.connected.is_some());
-            ui.label(RichText::new("zsa/voyager").color(pal::TEXT_MUTED));
-        });
-        if let Some(d) = &self.env.firmware_dir {
-            ui.label(
-                RichText::new(format!("tree: {}", d.display()))
-                    .size(11.5)
-                    .monospace()
-                    .color(pal::TEXT_DIM),
-            );
-        }
-
         if self.setup_busy || !self.env.is_ready() {
-            egui::CollapsingHeader::new(RichText::new("Managed setup").color(pal::AMBER))
-                .default_open(true)
-                .show(ui, |ui| {
-                    ui.label("Install only the missing tools and Voyager sources. No terminal setup or flashing.");
-                    self.ui_managed_setup(ui, "Set up build environment");
-                });
+            if !self.setup_busy {
+                ui.label("Required for permanent layout changes.");
+                if !cfg!(target_os = "windows") && crate::managed_qmk::supported() {
+                    ui.weak("First setup: ~250–300 MB download · ~1.5 GB on disk.");
+                }
+            }
+            self.ui_managed_setup(ui, "Set up build environment");
+            self.ui_build_environment_details(ui);
             return;
         }
 
-        if let Some(Ok(message)) = &self.setup_result {
-            ui.colored_label(pal::GREEN, message);
-        }
         // Ready - power-user actions. Everything here runs locally; the only
         // network is an anonymous read of the generated QMK source.
         ui.add_space(4.0);
         let pending = self.pending_firmware_count();
-        if matches!(
-            self.device_state_kind(),
-            DeviceStateKind::MissingFirmwareState | DeviceStateKind::UnknownDeviceIdentity
-        ) {
-            ui.colored_label(
-                pal::AMBER,
-                "⚠ The connected firmware state is unknown. Building is blocked to avoid losing working keyboard changes.",
-            );
+        let blocker = self.publish_blocker();
+        if let Some(reason) = &blocker {
+            ui.colored_label(pal::AMBER, reason);
         } else if pending > 0 {
             ui.colored_label(
                 pal::AMBER,
                 format!(
-                    "● {pending} pending firmware change{}",
+                    "{pending} pending change{}",
                     if pending == 1 { "" } else { "s" }
                 ),
             );
         } else {
-            ui.weak("No pending firmware changes. Build can still reproduce the confirmed device state.");
+            ui.weak("No pending changes");
         }
-        ui.add_space(6.0);
-        let blocker = self.publish_blocker();
-        // Say why the build buttons are off instead of leaving them silently grey.
-        if let Some(reason) = &blocker {
-            ui.colored_label(pal::AMBER, format!("Build disabled: {reason}"));
-            ui.add_space(4.0);
-        }
+        ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             let can = blocker.is_none();
             let why = blocker.clone().unwrap_or_default();
@@ -673,13 +658,14 @@ impl App {
         if let Some(bin) = self.last_build_bin.clone() {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.colored_label(pal::GREEN, "✓ built");
+                ui.colored_label(pal::GREEN, "Built");
                 if ui
                     .link(
-                        RichText::new(bin.display().to_string())
+                        RichText::new(bin.file_name().unwrap_or_default().to_string_lossy())
                             .size(11.5)
                             .monospace(),
                     )
+                    .on_hover_text(bin.display().to_string())
                     .clicked()
                 {
                     match crate::platform::reveal_path(&bin) {
@@ -715,8 +701,44 @@ impl App {
                     });
             });
         }
-        ui.add_space(2.0);
-        ui.weak("To flash: keyjitsu waits for the bootloader - press the Voyager's reset button when prompted, and don't unplug it while it writes.");
+        self.ui_build_environment_details(ui);
+    }
+
+    fn ui_build_environment_details(&self, ui: &mut egui::Ui) {
+        egui::CollapsingHeader::new("Build environment details").show(ui, |ui| {
+            for (ready, label) in [
+                (self.env.qmk_cli, "QMK tools"),
+                (self.env.firmware_dir.is_some(), "Voyager sources"),
+                (self.env.arm_gcc, "ARM compiler"),
+                (self.connected.is_some(), "Voyager connected"),
+            ] {
+                ui.horizontal(|ui| {
+                    status_dot(ui, ready);
+                    ui.label(label);
+                });
+            }
+            if self.env.managed {
+                ui.horizontal(|ui| {
+                    status_dot(ui, self.env.make);
+                    ui.label("Build system");
+                });
+                ui.label(if self.env.verified {
+                    "Managed environment verified"
+                } else {
+                    "Verification pending"
+                });
+            }
+            if let Some(path) = &self.env.firmware_dir {
+                ui.label(
+                    RichText::new(path.display().to_string())
+                        .size(11.0)
+                        .monospace(),
+                );
+            }
+            if let Some(Ok(message)) = &self.setup_result {
+                ui.weak(message);
+            }
+        });
     }
 
     /// One setup flow shared by onboarding and Settings.
@@ -745,13 +767,13 @@ impl App {
                 self.env.make
             };
             if !supported {
-                ui.label("Automatic setup is not available on this platform. An existing QMK installation can still be used.");
+                ui.label("Automatic setup unavailable. Use an existing QMK installation.");
                 ui.hyperlink_to(
                     "Manual QMK installation guide",
                     "https://docs.qmk.fm/newbs_getting_started",
                 );
             } else if cfg!(target_os = "windows") && !prerequisites {
-                ui.label("Install QMK MSYS once using its official installer. Then Keyjitsu prepares the Voyager sources.");
+                ui.label("Install QMK MSYS, then recheck.");
                 ui.hyperlink_to("Get QMK MSYS", "https://msys.qmk.fm/");
             } else if !prerequisites {
                 #[cfg(target_os = "macos")]
@@ -768,7 +790,7 @@ impl App {
                     }
                 }
                 #[cfg(not(target_os = "macos"))]
-                ui.label("Install GNU make using your system's package manager, then recheck.");
+                ui.label("Install GNU make, then recheck.");
             }
             ui.horizontal_wrapped(|ui| {
                 let allowed =
@@ -779,6 +801,7 @@ impl App {
                         egui::Button::new(RichText::new(action).color(Color32::WHITE))
                             .fill(pal::VIOLET),
                     )
+                    .on_hover_text("Install firmware build tools without flashing the keyboard.")
                     .clicked()
                 {
                     self.start_managed_setup();
@@ -790,9 +813,11 @@ impl App {
             if let Some(Err(message)) = &self.setup_result {
                 ui.colored_label(
                     pal::AMBER,
-                    "Setup did not finish. You can retry or continue without firmware tools.",
+                    "Setup incomplete. Retry or continue with limited functionality.",
                 );
-                ui.label(message);
+                egui::CollapsingHeader::new("Setup error details").show(ui, |ui| {
+                    ui.label(message);
+                });
             }
         }
 
@@ -870,13 +895,13 @@ impl App {
     }
 
     pub(super) fn flash_controls(&mut self, ui: &mut egui::Ui) {
-        ui.weak("Firmware, separate from the glow above. This flashes a complete firmware file or Oryx URL. To change what keys do, stage edits in Layout and use Build & flash.");
+        ui.weak("Replace the keyboard firmware from a file or Oryx. For layout edits, use Build & flash.");
         if let Some((_, serial)) = &self.connected {
-            ui.label(format!("current firmware/layout: {serial}"));
+            ui.label(format!("Current layout: {serial}"));
         }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label("Oryx URL or .bin path:");
+            ui.label("Oryx URL or .bin file");
             ui.text_edit_singleline(&mut self.flash_input);
         });
 
@@ -889,7 +914,7 @@ impl App {
         ui.horizontal(|ui| {
             let can_latest = self.connected.is_some() && !busy;
             if ui
-                .add_enabled(can_latest, egui::Button::new("⚡ flash latest from Oryx"))
+                .add_enabled(can_latest, egui::Button::new("Flash latest from Oryx"))
                 .on_hover_text(
                     "updates to the newest revision of the layout already on the keyboard",
                 )
@@ -899,7 +924,7 @@ impl App {
             }
             let can_input = !self.flash_input.trim().is_empty() && !busy;
             if ui
-                .add_enabled(can_input, egui::Button::new("flash from URL/file"))
+                .add_enabled(can_input, egui::Button::new("Flash file or URL"))
                 .clicked()
             {
                 self.start_flash_job(Some(self.flash_input.trim().to_string()), false, None);
@@ -922,7 +947,7 @@ impl App {
 
         match &self.flash_state {
             None => {
-                ui.weak("After starting, press the keyboard's RESET button (Voyager: tiny button on the left half).");
+                ui.weak("When prompted, press the reset button on the left half of Voyager.");
             }
             Some(FlashState::Downloading) => {
                 ui.label("Downloading firmware…");
@@ -937,10 +962,7 @@ impl App {
                 ui.add(ProgressBar::new(*fraction).show_percentage());
             }
             Some(FlashState::Done) => {
-                ui.colored_label(
-                    pal::GREEN,
-                    "✓ Flash complete - the keyboard reconnects automatically.",
-                );
+                ui.colored_label(pal::GREEN, "Flash complete. Reconnecting…");
             }
             Some(FlashState::Failed(e)) => {
                 ui.colored_label(pal::RED, e);
