@@ -1,6 +1,14 @@
 # Managed Voyager build environment
 
-Automatic setup supports Apple Silicon macOS and x86_64 Linux (Linux needs end-to-end testing). Existing QMK installations are still accepted on all platforms; Windows automatic provisioning is not implemented.
+The managed source setup supports Apple Silicon macOS, x86_64 Linux and x86_64 Windows. macOS has been tested end to end; Linux and Windows need platform smoke tests. Existing QMK installations remain supported.
+
+## Windows
+
+Install [QMK MSYS](https://msys.qmk.fm/) using its official graphical installer. Then open Keyjitsu, select **Recheck**, and click **Set up build environment**. Keyjitsu detects the installed QMK MSYS tools, downloads only the Voyager source snapshot, and invokes the compiler through the installed MSYS shell. No manual QMK setup or PATH changes are needed. The official installer is a separate, user-controlled operation and is not launched or elevated by Keyjitsu.
+
+The default QMK MSYS installation path and common Program Files locations are detected automatically; for a custom installation path, set QMK_MSYS_ROOT to the QMK MSYS directory before launching Keyjitsu. The source path must not contain spaces or Make-special characters.
+
+## macOS and Linux
 
 Select **Set up build environment** under Settings → Firmware build, or run `keyjitsu setup-qmk`. The app downloads only what is needed and reuses an existing working environment. `keyjitsu setup-qmk --managed` provisions private tools even if system tools are available. GNU make must be available (Apple Command Line Tools on macOS).
 
@@ -8,7 +16,7 @@ The ZSA firmware25 root and five dependencies (ChibiOS, ChibiOS-Contrib, LUFA, p
 
 When missing, the ARM GNU compiler (13.3.Rel1) and uv (0.11.16) are downloaded from official distribution endpoints and checked against pinned SHA-256 values. The private Python 3.12 environment uses a hash-locked QMK dependency list. A fresh setup therefore downloads additional tools: the ARM archive is approximately 129 MB on macOS or 147 MB on Linux, plus Python and dependencies.
 
-The app owns ~/.keyjitsu-qmk/v1. It does not change PATH globally, install system packages, require sudo or overwrite ~/qmk_firmware. Downloads are staged before activation; ZIP entries are checked for unsafe paths, symlinks and size limits. An exclusive file lock prevents concurrent managed installation and compilation.
+The app owns ~/.keyjitsu-qmk/v1 (under the user profile on Windows). It does not change PATH globally, install system packages, require sudo or overwrite ~/qmk_firmware. Downloads are staged before activation; ZIP entries are checked for unsafe paths, symlinks and size limits. An exclusive file lock on Unix or an exclusive Windows file handle prevents concurrent managed installation and compilation.
 
 Setup builds the default Voyager firmware to verify the environment. It never flashes the keyboard. Local layout builds reuse the verified environment; managed archives use QMK's SKIP_GIT=yes option.
 

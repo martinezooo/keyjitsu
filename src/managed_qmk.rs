@@ -91,7 +91,8 @@ pub enum SetupMsg {
 pub fn supported() -> bool {
     cfg!(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(target_os = "linux", target_arch = "x86_64")
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "x86_64")
     ))
 }
 fn root_dir() -> Result<PathBuf> {
@@ -100,12 +101,15 @@ fn root_dir() -> Result<PathBuf> {
         .home_dir()
         .to_path_buf();
     let root = home.join(".keyjitsu-qmk/v1");
-    if root
-        .to_string_lossy()
-        .chars()
-        .any(|c| c.is_whitespace() || c == ':' || c == '#')
-    {
-        bail!("managed QMK requires a home path without spaces, colons or #");
+    // Exclude the Windows drive prefix from the Make path check.
+    if root.components().any(|component| match component {
+        Component::Normal(name) => name
+            .to_string_lossy()
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, ':' | '#' | '$' | '%' | '\'' | '"' | '`')),
+        _ => false,
+    }) {
+        bail!("managed QMK requires a home directory without spaces or Make-special characters");
     }
     Ok(root)
 }
@@ -155,7 +159,14 @@ pub fn lock_environment() -> Result<InstallLock> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    let file = opts.open(root.join("install.lock"))?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.share_mode(0);
+    }
+    let file = opts
+        .open(root.join("install.lock"))
+        .context("could not lock QMK environment (setup or compilation may already be running)")?;
     #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
@@ -187,14 +198,18 @@ pub fn spawn_setup(cancel: Arc<AtomicBool>, ctx: egui::Context) -> Receiver<Setu
 
 pub fn install(force: bool, cancel: &AtomicBool, log: &dyn Fn(String)) -> Result<PathBuf> {
     if !supported() {
-        bail!("Automatic setup supports Apple Silicon macOS and x86_64 Linux. Use an existing QMK installation on other platforms.");
+        bail!("Managed setup supports Apple Silicon macOS, x86_64 Linux and Windows x86_64 with QMK MSYS.");
     }
     let env = crate::localbuild::detect_env();
     if !force && env.is_ready() {
         log("Using existing verified environment.".into());
         return env.firmware_dir.context("missing firmware path");
     }
-    if crate::localbuild::system_tool_path("make").is_none() {
+    if cfg!(target_os = "windows") {
+        if !env.msys_ready {
+            bail!("Install the official QMK MSYS package from https://msys.qmk.fm/ and select Recheck. No manual qmk setup is needed.");
+        }
+    } else if crate::localbuild::system_tool_path("make").is_none() {
         bail!("GNU make is required. Install Apple's Command Line Tools on macOS, or make using your Linux package manager, then retry.");
     }
     let _lock = lock_environment()?;
@@ -211,7 +226,9 @@ pub fn install(force: bool, cancel: &AtomicBool, log: &dyn Fn(String)) -> Result
         activate(&dest, &firmware)?;
     }
     check_cancel(cancel)?;
-    if force || crate::localbuild::system_tool_path("arm-none-eabi-gcc").is_none() {
+    if !cfg!(target_os = "windows")
+        && (force || crate::localbuild::system_tool_path("arm-none-eabi-gcc").is_none())
+    {
         let (host, hash) = if cfg!(target_os = "macos") {
             (
                 "darwin-arm64",
@@ -234,7 +251,9 @@ pub fn install(force: bool, cancel: &AtomicBool, log: &dyn Fn(String)) -> Result
             log,
         )?;
     }
-    if force || crate::localbuild::system_tool_path("qmk").is_none() {
+    if !cfg!(target_os = "windows")
+        && (force || crate::localbuild::system_tool_path("qmk").is_none())
+    {
         let (host, hash) = if cfg!(target_os = "macos") {
             (
                 "aarch64-apple-darwin",
@@ -295,19 +314,7 @@ pub fn install(force: bool, cancel: &AtomicBool, log: &dyn Fn(String)) -> Result
     }
     check_cancel(cancel)?;
     log("Verifying environment with a local Voyager firmware build (no flashing)…".into());
-    let qmk = crate::localbuild::tool_path("qmk", true).context("QMK CLI unavailable")?;
-    let mut cmd = Command::new(qmk);
-    configure_qmk(&mut cmd, &firmware)?;
-    cmd.env("PATH", crate::localbuild::build_tool_path(true))
-        .args([
-            "compile",
-            "-kb",
-            "zsa/voyager",
-            "-km",
-            "default",
-            "-e",
-            "SKIP_GIT=yes",
-        ]);
+    let mut cmd = crate::localbuild::compile_command(&firmware, "default", true)?;
     let bin = firmware.join("zsa_voyager_default.bin");
     if bin.exists() {
         fs::remove_file(&bin)?;

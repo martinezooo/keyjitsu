@@ -62,6 +62,7 @@ pub struct BuildEnv {
     pub qmk_cli: bool,
     pub make: bool,
     pub managed: bool,
+    pub msys_ready: bool,
     pub verified: bool,
     pub arm_gcc: bool,
     pub firmware_dir: Option<PathBuf>,
@@ -166,8 +167,9 @@ pub fn detect_env() -> BuildEnv {
         candidates.push(home.join("Documents/qmk_firmware"));
         candidates.push(home.join("src/qmk_firmware"));
     }
-    let system_qmk = system_tool_path("qmk").is_some();
-    let system_arm = system_tool_path("arm-none-eabi-gcc").is_some();
+    let msys_ready = crate::windows_qmk::probe().is_some();
+    let system_qmk = system_tool_path("qmk").is_some() || msys_ready;
+    let system_arm = system_tool_path("arm-none-eabi-gcc").is_some() || msys_ready;
     let legacy = candidates.into_iter().find(|p| is_qmk_tree(p));
     let firmware_dir = if system_qmk && system_arm {
         explicit.clone()
@@ -185,18 +187,23 @@ pub fn detect_env() -> BuildEnv {
         .as_ref()
         .is_some_and(|p| crate::managed_qmk::verify_source(p));
     BuildEnv {
-        qmk_cli: if managed {
+        qmk_cli: if managed && cfg!(target_os = "windows") {
+            msys_ready
+        } else if managed {
             tool_path("qmk", true).is_some()
         } else {
             system_qmk
         },
-        arm_gcc: if managed {
+        arm_gcc: if managed && cfg!(target_os = "windows") {
+            msys_ready
+        } else if managed {
             tool_path("arm-none-eabi-gcc", true).is_some()
         } else {
             system_arm
         },
-        make: system_tool_path("make").is_some(),
+        make: msys_ready || system_tool_path("make").is_some(),
         managed,
+        msys_ready,
         verified: !managed || crate::managed_qmk::verified(),
         firmware_dir,
     }
@@ -465,16 +472,7 @@ pub fn build(spec: &BuildSpec, cancel: &Arc<AtomicBool>, log: &dyn Fn(String)) -
     clear_build_artifact(&bin)?;
 
     log("Compiling Voyager firmware…".into());
-    let qmk = tool_path("qmk", managed).context("QMK CLI was not found")?;
-    let mut command = Command::new(qmk);
-    command
-        .current_dir(&firmware)
-        .env("PATH", build_tool_path(managed))
-        .args(["compile", "-kb", "zsa/voyager", "-km", "keyjitsu"]);
-    if managed {
-        crate::managed_qmk::configure_qmk(&mut command, &firmware)?;
-        command.args(["-e", "SKIP_GIT=yes"]);
-    }
+    let mut command = compile_command(&firmware, "keyjitsu", managed)?;
     run_streamed(&mut command, cancel, log)?;
 
     if !bin.is_file() {
@@ -482,6 +480,29 @@ pub fn build(spec: &BuildSpec, cancel: &Arc<AtomicBool>, log: &dyn Fn(String)) -
     }
     log(format!("Built {}", bin.display()));
     Ok(bin)
+}
+
+/// Both setup verification and regular firmware builds use the same command.
+pub(crate) fn compile_command(firmware: &Path, keymap: &str, managed: bool) -> Result<Command> {
+    if cfg!(target_os = "windows") {
+        if let Some(bash) = crate::windows_qmk::probe() {
+            return crate::windows_qmk::compile_command(&bash, firmware, keymap, managed);
+        }
+        if managed {
+            bail!("QMK MSYS is missing; install it and recheck.");
+        }
+    }
+    let qmk = tool_path("qmk", managed).context("QMK CLI was not found")?;
+    let mut command = Command::new(qmk);
+    command
+        .current_dir(firmware)
+        .env("PATH", build_tool_path(managed))
+        .args(["compile", "-kb", "zsa/voyager", "-km", keymap]);
+    if managed {
+        crate::managed_qmk::configure_qmk(&mut command, firmware)?;
+        command.args(["-e", "SKIP_GIT=yes"]);
+    }
+    Ok(command)
 }
 
 fn clear_build_artifact(path: &Path) -> Result<()> {
@@ -825,7 +846,23 @@ pub(crate) fn run_streamed(
                         child.kill().context("terminating build process")?;
                     }
                 }
-                #[cfg(not(unix))]
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    let root = std::env::var_os("SystemRoot")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+                    let result = Command::new(root.join("System32/taskkill.exe"))
+                        .args(["/F", "/T", "/PID", &child.id().to_string()])
+                        .creation_flags(0x08000000)
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                    if !result.is_ok_and(|s| s.success()) && child.try_wait()?.is_none() {
+                        child.kill().context("terminating build process")?;
+                    }
+                }
+                #[cfg(not(any(unix, windows)))]
                 child.kill().context("terminating qmk compile")?;
                 child.wait().context("waiting for canceled qmk compile")?;
             }
@@ -861,6 +898,7 @@ mod tests {
             arm_gcc,
             firmware_dir,
             managed,
+            msys_ready: false,
             verified: true,
             make,
         };

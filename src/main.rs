@@ -39,6 +39,7 @@ mod portable_backup;
 mod protocol;
 mod shortcuts;
 mod ui;
+mod windows_qmk;
 
 use crate::firmware_state::FirmwareState;
 use std::io::Write as _;
@@ -132,7 +133,7 @@ enum Cmd {
     },
     /// Prepare a private Voyager firmware build environment
     SetupQmk {
-        /// Use private tools even when system tools exist
+        /// Force managed sources and, on Unix, private tools
         #[arg(long)]
         managed: bool,
     },
@@ -352,7 +353,9 @@ fn run(cli: Cli) -> Result<()> {
             StatusLedAction::Release => kb.send(Command::StatusLedControl(false)),
         }),
         Cmd::SetupQmk { managed } => {
-            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let cancel = Arc::new(AtomicBool::new(false));
+            let flag = cancel.clone();
+            ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst))?;
             let dir = managed_qmk::install(managed, &cancel, &|line| println!("{line}"))?;
             println!("Firmware environment: {}", dir.display());
             Ok(())

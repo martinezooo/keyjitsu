@@ -108,7 +108,7 @@ The binary is in `target/release/` (`keyjitsu.exe` on Windows). Run it without a
 
 [Oryx](https://configure.zsa.io) is ZSA's web layout editor. Keyjitsu reads the Oryx layout identified by the connected keyboard and keeps its own edits locally. It does not write changes back to Oryx.
 
-You do not need QMK to view layouts, collect statistics or use RGB effects. On Apple Silicon macOS and x86_64 Linux, **Settings → Firmware build → Set up build environment** prepares a pinned, lightweight Voyager source tree and installs missing QMK/Python and ARM compiler tools privately. GNU make is required. Existing QMK installations remain supported, including on Windows. See the [macOS setup guide](docs/QMK_MACOS.md) and [managed build environment](docs/QMK_MANAGED.md).
+You do not need QMK to view layouts, collect statistics or use RGB effects. On Apple Silicon macOS and x86_64 Linux, **Settings → Firmware build → Set up build environment** prepares a pinned, lightweight Voyager source tree and installs missing QMK/Python and ARM compiler tools privately. GNU make is required. On Windows x86_64, install the official [QMK MSYS](https://msys.qmk.fm/) package once, then select **Recheck** and **Set up build environment**. No separate QMK setup command is needed. See the [macOS setup guide](docs/QMK_MACOS.md) and [managed build environment](docs/QMK_MANAGED.md).
 
 Keyjitsu downloads and caches the generated Oryx source, applies staged edits, generates tap dances where needed, compiles the firmware and uses [zapp](https://github.com/zsa/zapp) to flash it. Use **Build & flash** only when you are ready to replace the keyboard's firmware. Press the Voyager reset button when prompted and keep it connected during flashing.
 

@@ -575,11 +575,15 @@ impl App {
             egui::CollapsingHeader::new(RichText::new("Managed setup").color(pal::AMBER))
                 .default_open(true)
                 .show(ui, |ui| {
-                    ui.label("One-time setup: download lightweight Voyager sources and any missing build tools. No sudo, system PATH changes or flashing.");
+                    if cfg!(target_os = "windows") {
+                        ui.label("Install QMK MSYS once, then Keyjitsu downloads only the Voyager sources and verifies compilation. No terminal commands or flashing.");
+                    } else {
+                        ui.label("One-time setup: download lightweight Voyager sources and any missing build tools. No sudo, system PATH changes or flashing.");
+                    }
                     ui.horizontal(|ui| {
                         if ui
                             .add_enabled(
-                                crate::managed_qmk::supported() && !self.setup_busy && !self.build_busy && !self.flash_in_progress(),
+                                crate::managed_qmk::supported() && (!cfg!(target_os = "windows") || self.env.msys_ready) && !self.setup_busy && !self.build_busy && !self.flash_in_progress(),
                                 egui::Button::new("Set up build environment"),
                             )
                             .clicked()
@@ -598,7 +602,10 @@ impl App {
                     });
                     if !crate::managed_qmk::supported() {
                         ui.weak("Automatic setup is not available on this platform. An existing QMK installation can still be used.");
-                        ui.hyperlink_to("Manual QMK installation guide", "https://github.com/martinezooo/keyjitsu/blob/master/docs/QMK_MACOS.md");
+                        ui.hyperlink_to("Manual QMK installation guide", "https://docs.qmk.fm/newbs_getting_started");
+                    } else if cfg!(target_os = "windows") && !self.env.msys_ready {
+                        ui.hyperlink_to("Install QMK MSYS (official installer)", "https://msys.qmk.fm/");
+                        ui.weak("After installation, select Recheck. A separate qmk setup is not required.");
                     } else if !self.env.make {
                         ui.colored_label(pal::AMBER, "GNU make is required (Apple Command Line Tools on macOS).");
                         #[cfg(target_os = "macos")]
