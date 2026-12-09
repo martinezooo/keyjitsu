@@ -1,0 +1,87 @@
+name: QMK installation smoke
+
+on:
+  pull_request:
+    paths:
+      - 'src/managed_qmk.rs'
+      - 'src/windows_qmk.rs'
+      - 'src/localbuild.rs'
+      - 'src/main.rs'
+      - 'resources/qmk-requirements.lock'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/qmk-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qmk-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  managed-linux:
+    name: Clean managed installation (Linux x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install application build prerequisites
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev libxkbcommon-dev libwayland-dev
+      - name: Build Keyjitsu
+        run: cargo build --locked
+      - name: Prepare isolated home and build Voyager firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_home=$(mktemp -d "$RUNNER_TEMP/keyjitsu-qmk.XXXXXX")
+          binary="$GITHUB_WORKSPACE/target/debug/keyjitsu"
+          export HOME="$test_home" XDG_CONFIG_HOME="$test_home/config"
+          export PATH=/usr/bin:/bin
+          "$binary" setup-qmk --managed
+          artifact="$HOME/.keyjitsu-qmk/v1/firmware/zsa_voyager_default.bin"
+          test -s "$artifact"
+          sha256sum "$artifact"
+          before=$(sha256sum "$artifact")
+          "$binary" setup-qmk | tee "$test_home/reuse.log"
+          grep -F 'Using existing verified environment.' "$test_home/reuse.log"
+          test "$before" = "$(sha256sum "$artifact")"
+  msys-windows:
+    name: QMK MSYS installation and Voyager build (Windows x86_64)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build Keyjitsu
+        run: cargo build --locked
+      - name: Install pinned QMK MSYS on disposable runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:RUNNER_TEMP 'QMK_MSYS.exe'
+          curl.exe --fail --location --retry 3 --output "$installer" 'https://github.com/qmk/qmk_distro_msys/releases/download/1.12.0/QMK_MSYS.exe'
+          if ($LASTEXITCODE -ne 0) { throw 'QMK MSYS download failed' }
+          $hash = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLowerInvariant()
+          if ($hash -ne '21df7d55f80870b22121d99867a541cc2a2ed834a28b908d379006a1f7c24c1c') { throw 'QMK MSYS checksum mismatch' }
+          # Only install the build environment. Never install drivers on CI.
+          $process = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /TASKS="" /MERGETASKS="!installdrivers,!desktopicon,!windowsterminal" /DIR=C:\QMK_MSYS' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "QMK MSYS installer failed: $($process.ExitCode)" }
+          if (-not (Test-Path 'C:\QMK_MSYS\usr\bin\bash.exe')) { throw 'QMK MSYS runtime missing' }
+      - name: Prepare Voyager sources and verify firmware
+        shell: pwsh
+        env:
+          QMK_MSYS_ROOT: 'C:\QMK_MSYS'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $binary = Join-Path $env:GITHUB_WORKSPACE 'target\debug\keyjitsu.exe'
+          & $binary setup-qmk --managed
+          if ($LASTEXITCODE -ne 0) { throw 'Managed source setup failed' }
+          $homeDir = [Environment]::GetFolderPath('UserProfile')
+          $artifact = Join-Path $homeDir '.keyjitsu-qmk\v1\firmware\zsa_voyager_default.bin'
+          if (-not (Test-Path $artifact) -or (Get-Item $artifact).Length -eq 0) { throw 'Missing firmware output' }
+          $before = (Get-FileHash $artifact).Hash
+          $reuse = & $binary setup-qmk 2>&1
+          $reuse | Write-Output
+          if ($LASTEXITCODE -ne 0 -or ($reuse -join "`n") -notmatch 'Using existing verified environment\.') { throw 'Environment was not reused' }
+          if ($before -ne (Get-FileHash $artifact).Hash) { throw 'Existing firmware was unexpectedly rebuilt' }
