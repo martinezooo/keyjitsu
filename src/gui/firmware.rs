@@ -100,40 +100,18 @@ impl App {
         if self.build_busy || self.setup_busy || self.flash_in_progress() {
             return;
         }
+        if let Some(reason) = self.publish_blocker() {
+            self.build_open = true;
+            self.build_phase = "Build blocked".into();
+            self.build_result = Some(Err(reason));
+            return;
+        }
         let Some((_, serial)) = &self.connected else {
             return;
         };
         let Ok(id) = LayoutId::from_serial(serial) else {
             return;
         };
-        if self.active_profile.is_some()
-            && !self
-                .profile_state
-                .as_ref()
-                .is_some_and(|state| self.profile_matches_layout(state))
-        {
-            self.build_open = true;
-            self.build_busy = false;
-            self.build_phase = "Profile mismatch".into();
-            self.build_result = Some(Err(
-                "The selected firmware profile targets a different Oryx layout/revision. Switch to device or choose a matching profile before building.".into(),
-            ));
-            return;
-        }
-
-        if matches!(
-            self.device_state_kind(),
-            DeviceStateKind::MissingFirmwareState | DeviceStateKind::UnknownDeviceIdentity
-        ) {
-            self.build_open = true;
-            self.build_busy = false;
-            self.build_phase = "State unknown".into();
-            self.build_result = Some(Err(
-                "The keyboard reports a Keyjitsu firmware state that is not available locally. Rebuilding from Oryx could discard working firmware changes.".into(),
-            ));
-            return;
-        }
-
         if self.unsaved_glow_count() > 0 && !self.save_glow() {
             self.build_open = true;
             self.build_busy = false;
@@ -342,13 +320,34 @@ impl App {
         if self.connected.is_none() {
             return Some("Connect Voyager and quit Keymapp.".into());
         }
-        if matches!(
-            self.device_state_kind(),
-            DeviceStateKind::MissingFirmwareState | DeviceStateKind::UnknownDeviceIdentity
-        ) {
-            return Some(
-                "Unknown firmware state. Restore a matching backup before building.".into(),
-            );
+        match self.device_state_kind() {
+            DeviceStateKind::MissingFirmwareState => {
+                return Some("Firmware state missing. Restore a matching backup.".into());
+            }
+            DeviceStateKind::UnknownDeviceIdentity => {
+                return Some("Unrecognized firmware. Building is blocked.".into());
+            }
+            _ => {}
+        }
+        let matching_layout = self
+            .connected
+            .as_ref()
+            .and_then(|(_, serial)| LayoutId::from_serial(serial).ok())
+            .is_some_and(|id| {
+                self.layout.as_ref().is_some_and(|layout| {
+                    layout.hash_id == id.hash && layout.revision.hash_id == id.revision
+                })
+            });
+        if !matching_layout {
+            return Some("Matching Oryx layout unavailable. Reconnect and try again.".into());
+        }
+        if self.active_profile.is_some()
+            && !self
+                .profile_state
+                .as_ref()
+                .is_some_and(|state| self.profile_matches_layout(state))
+        {
+            return Some("Select a firmware profile matching this keyboard.".into());
         }
         if !self.env.is_ready() {
             let mut missing = Vec::new();
@@ -408,11 +407,18 @@ impl App {
                     pal::AMBER,
                 )
             } else if unknown_state {
-                (
-                    "Device state unknown",
-                    "Restore a matching backup before building.",
-                    pal::AMBER,
-                )
+                match self.device_state_kind() {
+                    DeviceStateKind::MissingFirmwareState => (
+                        "Firmware state missing",
+                        "Voyager connected. Restore a matching backup.",
+                        pal::AMBER,
+                    ),
+                    _ => (
+                        "Unrecognized firmware",
+                        "Voyager connected. Building is blocked.",
+                        pal::AMBER,
+                    ),
+                }
             } else if pending > 0 {
                 match &blocker {
                     Some(reason) => ("Draft ready · action required", reason.as_str(), pal::AMBER),
@@ -538,7 +544,11 @@ impl App {
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if pending > 0 {
+                if self.device_state_kind() == DeviceStateKind::MissingFirmwareState {
+                    if ui.button("Restore state…").clicked() {
+                        self.tab = Tab::Tools;
+                    }
+                } else if pending > 0 {
                     let ready = blocker.is_none() && !unknown_state;
                     let why = blocker.clone().unwrap_or_else(|| {
                         "Device state is unknown, so building is paused.".into()
@@ -567,7 +577,66 @@ impl App {
         }
     }
 
+    /// Shared, actionable recovery path for Settings and first run.
+    pub(super) fn ui_firmware_recovery(&mut self, ui: &mut egui::Ui) {
+        match self.device_state_kind() {
+            DeviceStateKind::MissingFirmwareState => {
+                ui.colored_label(pal::AMBER, "Firmware state missing");
+                ui.weak("Restore a matching backup to edit this firmware. No flashing.");
+                let idle = !self.setup_busy && !self.build_busy && !self.flash_in_progress();
+                if ui
+                    .add_enabled(idle, egui::Button::new("Restore firmware state…"))
+                    .on_hover_text(
+                        "Choose a trusted Keyjitsu backup ZIP or firmware-state JSON file.",
+                    )
+                    .clicked()
+                {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Keyjitsu backup", &["zip", "json"])
+                        .pick_file()
+                    {
+                        self.firmware_restore_error = self
+                            .restore_firmware_state_from_path(&path)
+                            .err()
+                            .map(|error| format!("{error:#}"));
+                    }
+                }
+                if let Some(error) = &self.firmware_restore_error {
+                    ui.colored_label(pal::RED, error);
+                }
+            }
+            DeviceStateKind::UnknownDeviceIdentity => {
+                ui.colored_label(pal::AMBER, "Unrecognized firmware");
+                ui.weak("Building is blocked to protect your layout.");
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn ui_localbuild(&mut self, ui: &mut egui::Ui) {
+        let recovery_needed = matches!(
+            self.device_state_kind(),
+            DeviceStateKind::MissingFirmwareState | DeviceStateKind::UnknownDeviceIdentity
+        );
+        if recovery_needed {
+            ui.horizontal(|ui| {
+                status_dot(ui, true);
+                ui.label("Voyager connected");
+            });
+            self.ui_firmware_recovery(ui);
+            ui.add_space(6.0);
+        } else if self.connected.is_some() {
+            ui.horizontal(|ui| {
+                status_dot(ui, true);
+                ui.label(match self.device_state_kind() {
+                    DeviceStateKind::VerifiedFirmware => "Voyager connected · Firmware verified",
+                    DeviceStateKind::RecoveredLocalBuild => {
+                        "Voyager connected · Local state restored"
+                    }
+                    _ => "Voyager connected · Oryx layout",
+                });
+            });
+        }
         if self.setup_busy || !self.env.is_ready() {
             if !self.setup_busy {
                 ui.label("Required for permanent layout changes.");
@@ -586,7 +655,9 @@ impl App {
         let pending = self.pending_firmware_count();
         let blocker = self.publish_blocker();
         if let Some(reason) = &blocker {
-            ui.colored_label(pal::AMBER, reason);
+            if !recovery_needed || self.setup_busy || self.build_busy || self.flash_in_progress() {
+                ui.colored_label(pal::AMBER, reason);
+            }
         } else if pending > 0 {
             ui.colored_label(
                 pal::AMBER,

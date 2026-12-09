@@ -61,6 +61,39 @@ impl App {
         }
     }
 
+    pub(super) fn restore_firmware_state_from_path(
+        &mut self,
+        path: &std::path::Path,
+    ) -> Result<()> {
+        if self.device_state_kind() != DeviceStateKind::MissingFirmwareState {
+            return Err(anyhow!(
+                "No missing firmware state for the connected keyboard."
+            ));
+        }
+        if self.setup_busy || self.build_busy || self.flash_in_progress() {
+            return Err(anyhow!("Finish the current firmware operation first."));
+        }
+        if self.unsaved_glow_count() > 0 || self.persist_error.is_some() {
+            return Err(anyhow!(
+                "Save pending changes before restoring firmware state."
+            ));
+        }
+        // Refuse to rehydrate from a damaged config. Keep current drafts.
+        config::load_checked()?;
+        let serial = self.connected.as_ref().unwrap().1.clone();
+        let state = crate::portable_backup::matching_firmware_state(path, &serial)?;
+        state.restore_matching_backup(&serial)?;
+        let hash = state.layout_hash.clone();
+        self.firmware_state = Some(state);
+        self.hydrate_glow(&hash);
+        self.hydrate_custom_layers(&hash);
+        self.drop_applied_from_staged();
+        self.edit_synced = None;
+        self.push_anim_base();
+        self.firmware_restore_error = None;
+        Ok(())
+    }
+
     pub(super) fn firmware_state_verified(&self) -> bool {
         self.device_state_kind() == DeviceStateKind::VerifiedFirmware
     }
@@ -249,7 +282,13 @@ impl App {
             DeviceStateKind::MissingFirmwareState | DeviceStateKind::UnknownDeviceIdentity
         ) {
             let mut out = self.layer_def(layer).cloned().unwrap_or_else(|| Layer {
-                title: Some("Unknown device state".into()),
+                title: Some(
+                    match self.device_state_kind() {
+                        DeviceStateKind::MissingFirmwareState => "Firmware state missing",
+                        _ => "Unrecognized firmware",
+                    }
+                    .into(),
+                ),
                 position: layer,
                 color: None,
                 keys: vec![unknown_device_key(); self.geometry().len()],

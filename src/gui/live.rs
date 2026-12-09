@@ -11,7 +11,7 @@ impl App {
     pub(super) fn connection_title(&self) -> String {
         match (&self.connected, self.device_state_kind()) {
             (Some((model, _)), DeviceStateKind::MissingFirmwareState) => {
-                format!("{model} · state unknown")
+                format!("{model} · firmware state missing")
             }
             (Some((model, _)), DeviceStateKind::OryxBaseline) => match &self.layout {
                 Some(layout) => format!("{model} · {} · Oryx baseline", layout.title),
@@ -25,6 +25,9 @@ impl App {
                 Some(layout) => format!("{model} · {}", layout.title),
                 None => format!("{model} · {serial}"),
             },
+            (Some((model, _)), DeviceStateKind::UnknownDeviceIdentity) => {
+                format!("{model} · unrecognized firmware")
+            }
             (None, DeviceStateKind::OfflineSnapshot) => "No keyboard".to_string(),
             _ => "device state inconsistent".to_string(),
         }
@@ -340,7 +343,11 @@ impl App {
                             DeviceStateKind::MissingFirmwareState
                                 | DeviceStateKind::UnknownDeviceIdentity
                         ) {
-                            "Connected keyboard state is unknown"
+                            if self.device_state_kind() == DeviceStateKind::MissingFirmwareState {
+                                "Firmware state missing"
+                            } else {
+                                "Unrecognized firmware"
+                            }
                         } else {
                             "Reading keyboard layout…"
                         })
@@ -355,7 +362,11 @@ impl App {
                             DeviceStateKind::MissingFirmwareState
                                 | DeviceStateKind::UnknownDeviceIdentity
                         ) {
-                            "Restore a matching backup in Settings before building."
+                            if self.device_state_kind() == DeviceStateKind::MissingFirmwareState {
+                                "Voyager connected. Restore a matching backup in Settings."
+                            } else {
+                                "Voyager connected. Building is blocked."
+                            }
                         } else {
                             "Loading layout…"
                         })
@@ -375,6 +386,11 @@ impl App {
                             .size(12.5)
                             .color(pal::TEXT_MUTED),
                     );
+                }
+                if self.device_state_kind() == DeviceStateKind::MissingFirmwareState
+                    && ui.button("Restore state…").clicked()
+                {
+                    self.tab = Tab::Tools;
                 }
             });
             return;

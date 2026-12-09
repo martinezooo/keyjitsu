@@ -48,7 +48,7 @@ impl App {
             } else if self.build_busy {
                 ("Building…".to_string(), pal::AMBER)
             } else if self.env.is_ready() {
-                ("Ready".to_string(), pal::GREEN)
+                ("Tools ready".to_string(), pal::GREEN)
             } else {
                 ("Setup required".to_string(), pal::AMBER)
             };

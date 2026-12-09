@@ -270,6 +270,7 @@ struct App {
     /// firmware is device-verified; a pre-marker build may use an explicitly
     /// recovered legacy state for the exact same Oryx serial/revision.
     firmware_state: Option<FirmwareState>,
+    firmware_restore_error: Option<String>,
     heat: Option<HeatmapStore>,
     heat_error: Option<String>,
 
@@ -893,6 +894,7 @@ impl App {
             layout: None,
             layout_error: None,
             firmware_state: None,
+            firmware_restore_error: None,
             heat: None,
             heat_error: None,
             active_layer: 0,

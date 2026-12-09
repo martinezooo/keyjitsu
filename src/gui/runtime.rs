@@ -18,9 +18,9 @@ impl App {
                 } => {
                     self.connection_generation = Some(generation);
                     self.layout_error = None;
+                    self.firmware_restore_error = None;
                     if let Ok(id) = LayoutId::from_serial(&serial) {
                         self.hydrate_heatmap(&id.hash, key_count);
-                        self.hydrate_glow(&id.hash);
                         self.hydrate_key_fx(&id.hash);
 
                         let state_marker = firmware_state::state_id_from_serial(&serial);
@@ -34,6 +34,7 @@ impl App {
                         self.confirm_expected_firmware(generation, state_marker);
 
                         self.layout = crate::oryx_api::cached_layout(&id, "voyager");
+                        self.hydrate_glow(&id.hash);
 
                         self.hydrate_custom_layers(&id.hash);
                         self.hydrate_staged(&id.hash);

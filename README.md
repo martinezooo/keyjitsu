@@ -142,7 +142,7 @@ Use `keyjitsu --help` or `keyjitsu <command> --help` for arguments and options. 
 
 Keyjitsu requires no account and does not collect telemetry. It uses the Oryx API to fetch layouts and generated firmware source, and GitHub to check releases and download updates with your permission. Layouts and build source are cached locally.
 
-Settings, profiles, heatmaps, cached layouts and firmware-state records live in the platform's user data directory (on macOS, `~/Library/Application Support/keyjitsu/`). Settings can export and restore a portable ZIP backup; conflicting local files are preserved. The backup excludes unrelated logs and signing material.
+Settings, profiles, heatmaps, cached layouts and firmware-state records live in the platform's user data directory (on macOS, `~/Library/Application Support/keyjitsu/`). Settings can export and restore a portable ZIP backup; conflicting local files are preserved. If a connected Voyager reports a missing Keyjitsu firmware state, use **Restore firmware state…** with a trusted matching ZIP or JSON file. This restores only the matching firmware record, not the rest of the backup, and does not flash the keyboard. The backup excludes unrelated logs and signing material.
 
 On macOS, Keyboard Guard uses `hidutil`, restores the built-in keyboard on disconnect, quit or reboot, and releases it around the lock screen. Some Macs expose separate HID paths that can bypass a remap. Run **Test the guard** in Settings before relying on it.
 

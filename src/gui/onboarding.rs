@@ -37,13 +37,8 @@ impl App {
                 DeviceStateKind::OfflineSnapshot => {
                     ui.label("Connect Voyager and quit Keymapp, or continue offline.");
                 }
-                DeviceStateKind::MissingFirmwareState => {
-                    ui.colored_label(pal::AMBER, "Saved firmware state missing.");
-                    ui.label("Restore a portable backup in Settings to enable firmware builds.");
-                }
-                DeviceStateKind::UnknownDeviceIdentity => {
-                    ui.colored_label(pal::AMBER, "Unknown firmware state.");
-                    ui.label("Building is blocked to protect your layout.");
+                DeviceStateKind::MissingFirmwareState | DeviceStateKind::UnknownDeviceIdentity => {
+                    self.ui_firmware_recovery(ui);
                 }
                 _ => {}
             }

@@ -433,3 +433,236 @@ fn update_button_blocks_firmware_operations() {
         .any(|(s, _)| s.contains("before updating.")));
     println!("UPDATE_GUARD_GUI_PASS");
 }
+
+/// The file dialog is intentionally not automated; exercise the real page,
+/// exact-state reader and recovery handler in a disposable profile.
+#[test]
+#[ignore = "GUI integration; requires an empty disposable HOME"]
+fn firmware_state_recovery_is_selective() {
+    let home = disposable_home();
+    let mut ui = Harness::new(no_device());
+    let layout = ui.app.layout.as_ref().expect("bundled Voyager layout");
+    let hash = layout.hash_id.clone();
+    let revision = layout.revision.hash_id.clone();
+    let state = FirmwareState::new(
+        hash.clone(),
+        revision.clone(),
+        vec![FirmwareEdit {
+            layer: 0,
+            key: 1,
+            code: "KC_F12".into(),
+        }],
+        vec![],
+        vec![],
+        vec![],
+        vec![FirmwareGlow {
+            layer: 0,
+            key: 1,
+            rgb: [13, 29, 47],
+        }],
+    );
+    let marker = state.state_id().unwrap();
+    let serial = format!("{hash}/{revision}~kj{marker}");
+    let source = home.join("fixture");
+    let states = source.join("firmware-states");
+    std::fs::create_dir_all(&states).unwrap();
+    let state_path = states.join(format!("{marker}.json"));
+    std::fs::write(&state_path, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
+    std::fs::write(
+        source.join("config.json"),
+        br#"{"schema_version":1,"show_cpu_header":false}"#,
+    )
+    .unwrap();
+    let archive = home.join("fixture.zip");
+    crate::portable_backup::export_to(&archive, &source).unwrap();
+
+    config::update(|cfg| {
+        cfg.first_run_pending = false;
+        cfg.show_cpu_header = true;
+    })
+    .unwrap();
+    ui.app.show_welcome = false;
+    ui.app.tab = Tab::Tools;
+    ui.app.connected = Some(("Voyager".into(), serial.clone()));
+    // The real idle worker may deliver its initial generation-0 disconnect.
+    // Our simulated connection is newer and must survive that stale event.
+    ui.app.connection_generation = Some(1);
+    ui.app.firmware_state = None;
+    // The test checks GUI enablement, not compilation. No real device or
+    // toolchain is acquired and neither build nor flash is invoked.
+    ui.app.env = localbuild::BuildEnv {
+        qmk_cli: true,
+        arm_gcc: true,
+        make: true,
+        managed: false,
+        msys_ready: false,
+        verified: true,
+        firmware_dir: Some(home.join("fake-qmk")),
+    };
+    assert_eq!(
+        ui.app.device_state_kind(),
+        DeviceStateKind::MissingFirmwareState
+    );
+    let output = ui.settle();
+    println!(
+        "STATE AFTER FRAME: {:?}, tab settings={}, welcome={}",
+        ui.app.device_state_kind(),
+        matches!(ui.app.tab, Tab::Tools),
+        ui.app.show_welcome
+    );
+    log_visible(&output, ui.screen, "FIRMWARE RECOVERY SETTINGS");
+    assert!(find_text(&output, ui.screen, "Voyager connected").is_some());
+    assert!(find_text(&output, ui.screen, "Firmware state missing").is_some());
+    assert!(find_text(&output, ui.screen, "Restore firmware state…").is_some());
+    assert!(ui.app.publish_blocker().is_some());
+
+    let primary = crate::oryx_api::cache_dir()
+        .unwrap()
+        .join("firmware-states")
+        .join(format!("{marker}.json"));
+    let durable = home
+        .join(".keyjitsu/firmware-states")
+        .join(format!("{marker}.json"));
+    let wrong = home.join("wrong.json");
+    std::fs::write(&wrong, b"{}").unwrap();
+    assert!(ui.app.restore_firmware_state_from_path(&wrong).is_err());
+    assert!(!primary.exists() && !durable.exists());
+    assert!(ui.app.firmware_state.is_none());
+
+    // A damaged record must be preserved, not silently discarded.
+    std::fs::create_dir_all(primary.parent().unwrap()).unwrap();
+    std::fs::write(&primary, b"damaged original").unwrap();
+    ui.app.restore_firmware_state_from_path(&archive).unwrap();
+    assert_eq!(
+        ui.app.device_state_kind(),
+        DeviceStateKind::VerifiedFirmware
+    );
+    assert_eq!(ui.app.firmware_state.as_ref(), Some(&state));
+    assert_eq!(
+        FirmwareState::load_checked(&marker).unwrap(),
+        Some(state.clone())
+    );
+    assert_eq!(
+        std::fs::read(primary.with_extension("json.corrupt")).unwrap(),
+        b"damaged original"
+    );
+    assert_eq!(
+        std::fs::read(&primary).unwrap(),
+        std::fs::read(&durable).unwrap()
+    );
+    assert!(config::load_checked().unwrap().show_cpu_header);
+    assert_eq!(ui.app.device_glow_map().get(&(0, 1)), Some(&[13, 29, 47]));
+    assert_eq!(ui.app.glow_work.get(&(0, 1)), Some(&[13, 29, 47]));
+    assert!(ui.app.publish_blocker().is_none());
+    assert!(!ui.app.flash_in_progress());
+    let output = ui.settle();
+    assert!(find_text(&output, ui.screen, "Voyager connected · Firmware verified").is_some());
+    assert!(find_text(&output, ui.screen, "Restore firmware state…").is_none());
+
+    // A malformed marker is not a normal Oryx baseline. A valid unmarked
+    // serial is still usable by a genuinely new Oryx user.
+    ui.app.firmware_state = None;
+    ui.app.connected = Some(("Voyager".into(), format!("{hash}/{revision}~kjbad")));
+    assert_eq!(
+        ui.app.device_state_kind(),
+        DeviceStateKind::UnknownDeviceIdentity
+    );
+    assert!(ui.app.publish_blocker().is_some());
+    ui.app.connected = Some(("Voyager".into(), format!("{hash}/{revision}")));
+    assert_eq!(ui.app.device_state_kind(), DeviceStateKind::OryxBaseline);
+    assert!(ui.app.publish_blocker().is_none());
+    ui.app.layout = None;
+    assert!(ui.app.publish_blocker().is_some());
+    ui.app.start_local_build(false);
+    assert!(!ui.app.build_busy);
+    assert!(matches!(ui.app.build_result, Some(Err(_))));
+    println!("FIRMWARE_RECOVERY_GUI_PASS");
+}
+
+/// Optional local QA using a previously provisioned disposable QMK home and
+/// a trusted exact-state backup. Compiles without touching the actual HID
+/// device or flashing. The matching Oryx layout/source cache may be supplied
+/// in that home before running the test.
+#[test]
+#[ignore = "integration test; requires a disposable HOME with verified managed QMK and a matching backup"]
+fn recovered_firmware_build_preserves_identity() {
+    let home = qa_home();
+    let serial = std::env::var("KEYJITSU_QA_FIRMWARE_SERIAL").expect("set QA firmware serial");
+    let backup = std::path::PathBuf::from(
+        std::env::var_os("KEYJITSU_QA_STATE_BACKUP").expect("set QA backup file"),
+    );
+    let marker = firmware_state::state_id_from_serial(&serial)
+        .unwrap()
+        .to_string();
+    let id = LayoutId::from_serial(&serial).unwrap();
+    let state = crate::portable_backup::matching_firmware_state(&backup, &serial).unwrap();
+    assert!(
+        !state.needs_action_normalization(),
+        "fixture requires normalization"
+    );
+    let primary = crate::oryx_api::cache_dir()
+        .unwrap()
+        .join("firmware-states")
+        .join(format!("{marker}.json"));
+    let durable = home
+        .join(".keyjitsu/firmware-states")
+        .join(format!("{marker}.json"));
+    assert!(
+        !primary.exists() && !durable.exists(),
+        "use an unimported state"
+    );
+    config::update(|cfg| {
+        cfg.last_layout = Some(serial.clone());
+        cfg.first_run_pending = false;
+    })
+    .unwrap();
+    let mut ui = Harness::new(no_device());
+    assert!(ui.app.env.is_ready() && ui.app.env.managed && ui.app.env.verified);
+    ui.app.connected = Some(("Voyager".into(), serial.clone()));
+    ui.app.connection_generation = Some(1);
+    let layout = ui.app.layout.as_ref().unwrap();
+    assert_eq!(layout.hash_id, id.hash);
+    assert_eq!(layout.revision.hash_id, id.revision);
+    assert_eq!(
+        ui.app.device_state_kind(),
+        DeviceStateKind::MissingFirmwareState
+    );
+    ui.app.restore_firmware_state_from_path(&backup).unwrap();
+    assert_eq!(ui.app.firmware_state.as_ref(), Some(&state));
+    assert_eq!(
+        ui.app.pending_firmware_count(),
+        0,
+        "restore must not invent edits"
+    );
+    assert!(ui.app.publish_blocker().is_none());
+    ui.app.start_local_build(false);
+    assert!(ui.app.build_busy, "{:?}", ui.app.build_result);
+    assert_eq!(
+        ui.app.build_state_id.as_deref(),
+        Some(marker.as_str()),
+        "compiled state differs from the restored state"
+    );
+    let start = Instant::now();
+    while ui.app.build_busy && start.elapsed() < Duration::from_secs(120) {
+        std::thread::sleep(Duration::from_millis(100));
+        ui.settle();
+    }
+    if ui.app.build_busy {
+        ui.app.build_cancel.store(true, Ordering::SeqCst);
+        panic!("firmware build exceeded test deadline");
+    }
+    assert!(
+        matches!(ui.app.build_result, Some(Ok(_))),
+        "{}",
+        ui.app.build_log
+    );
+    assert_eq!(ui.app.last_build_state_id.as_deref(), Some(marker.as_str()));
+    assert!(!ui.app.flash_in_progress());
+    let bin = ui.app.last_build_bin.as_ref().unwrap();
+    assert!(std::fs::metadata(bin).unwrap().len() > 0);
+    println!(
+        "RECOVERED_FIRMWARE_BUILD_PASS elapsed={:.1}s size={} marker_matches=true",
+        start.elapsed().as_secs_f32(),
+        std::fs::metadata(bin).unwrap().len()
+    );
+}
