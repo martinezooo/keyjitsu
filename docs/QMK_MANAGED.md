@@ -18,6 +18,6 @@ When missing, the ARM GNU compiler (13.3.Rel1) and uv (0.11.16) are downloaded f
 
 The app owns ~/.keyjitsu-qmk/v1 (under the user profile on Windows). It does not change PATH globally, install system packages, require sudo or overwrite ~/qmk_firmware. Downloads are staged before activation; ZIP entries are checked for unsafe paths, symlinks and size limits. An exclusive file lock on Unix or an exclusive Windows file handle prevents concurrent managed installation and compilation.
 
-Setup builds the default Voyager firmware to verify the environment. It never flashes the keyboard. Local layout builds reuse the verified environment; managed archives use QMK's SKIP_GIT=yes option.
+Setup builds the default Voyager firmware to verify the environment. It never flashes the keyboard. Local layout builds reuse the verified environment; managed archives use QMK's SKIP_GIT=yes option. Keyjitsu writes and validates the standard Voyager DFU suffix itself; managed compilation does not need a separate dfu-util installation.
 
 A clean-home end-to-end installation was tested on macOS arm64, followed by a second setup (no downloads) and an actual Keyjitsu build-local using generated Oryx source. The complete private environment occupied about 1.5 GiB, including the compiler, Python and caches. This is compilation verification, not hardware flash validation.

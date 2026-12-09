@@ -93,7 +93,7 @@ set -e
 cd -- "$(cygpath -u "$KEYJITSU_FIRMWARE")"
 export QMK_HOME="$(cygpath -w "$PWD")"
 if [ "$KEYJITSU_MANAGED" = 1 ]; then
-    exec qmk compile -kb zsa/voyager -km "$KEYJITSU_KEYMAP" -e SKIP_GIT=yes
+    exec qmk compile -kb zsa/voyager -km "$KEYJITSU_KEYMAP" -e SKIP_GIT=yes -e DFU_SUFFIX_ARGS=
 else
     exec qmk compile -kb zsa/voyager -km "$KEYJITSU_KEYMAP"
 fi

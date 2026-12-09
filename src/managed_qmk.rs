@@ -323,9 +323,61 @@ pub fn install(force: bool, cancel: &AtomicBool, log: &dyn Fn(String)) -> Result
     if fs::metadata(&bin).map(|m| m.len()).unwrap_or(0) == 0 {
         bail!("verification build did not produce firmware");
     }
+    finalize_voyager_bin(&bin)?;
     fs::write(root.join("verified"), MANIFEST)?;
     log("Voyager build verified. No firmware has been flashed.".into());
     Ok(firmware)
+}
+
+// The Voyager uses the STM32 DFU format. QMK normally calls dfu-suffix
+// during make; managed builds disable that external command and finish the
+// binary here, so a separate system installation of dfu-util is unnecessary.
+// These bytes are the standard DFU suffix fields (device, product, vendor,
+// specification, signature, length), followed by an uncomplemented CRC-32.
+// Verified byte-for-byte against dfu-suffix 0.11 for Voyager VID/PID.
+const VOYAGER_DFU_FIELDS: [u8; 12] = [
+    0xff, 0xff, 0x91, 0x07, 0x97, 0x32, 0x00, 0x01, b'U', b'F', b'D', 16,
+];
+
+fn dfu_crc(bytes: &[u8]) -> [u8; 4] {
+    (!crc32fast::hash(bytes)).to_le_bytes()
+}
+
+fn ensure_voyager_suffix(image: &mut Vec<u8>) -> Result<bool> {
+    if image.is_empty() {
+        bail!("empty Voyager firmware image");
+    }
+    // A cached build might already have a suffix. Never append a second
+    // suffix or silently accept one with an incorrect target or checksum.
+    if image.len() >= 16 && &image[image.len() - 8..image.len() - 5] == b"UFD" {
+        let start = image.len() - 16;
+        if image[start..start + 12] != VOYAGER_DFU_FIELDS
+            || image[image.len() - 4..] != dfu_crc(&image[..image.len() - 4])
+            || start == 0
+        {
+            bail!("invalid or non-Voyager DFU suffix");
+        }
+        return Ok(false);
+    }
+    image.extend_from_slice(&VOYAGER_DFU_FIELDS);
+    image.extend_from_slice(&dfu_crc(image));
+    Ok(true)
+}
+
+pub(crate) fn finalize_voyager_bin(path: &Path) -> Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.file_type().is_file() || metadata.len() > 2 * 1024 * 1024 {
+        bail!("invalid Voyager firmware output file");
+    }
+    let mut image = fs::read(path)?;
+    if ensure_voyager_suffix(&mut image)? {
+        let mut output =
+            tempfile::NamedTempFile::new_in(path.parent().context("firmware path has no parent")?)?;
+        output.write_all(&image)?;
+        output.as_file().sync_all()?;
+        output.persist(path).context("writing Voyager DFU suffix")?;
+    }
+    Ok(())
 }
 
 fn uv_command(root: &Path) -> Command {
@@ -570,6 +622,36 @@ fn check_cancel(cancel: &AtomicBool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voyager_suffix_matches_dfu_util_fixture_and_is_idempotent() {
+        let mut image = b"Keyjitsu DFU fixture".to_vec();
+        assert!(ensure_voyager_suffix(&mut image).unwrap());
+        assert_eq!(
+            &image[b"Keyjitsu DFU fixture".len()..],
+            &[
+                0xff, 0xff, 0x91, 0x07, 0x97, 0x32, 0x00, 0x01, 0x55, 0x46, 0x44, 0x10, 0xb6, 0xf7,
+                0x46, 0xcf
+            ]
+        );
+        let before = image.clone();
+        assert!(!ensure_voyager_suffix(&mut image).unwrap());
+        assert_eq!(image, before);
+        image[0] ^= 1;
+        assert!(ensure_voyager_suffix(&mut image).is_err());
+    }
+
+    #[test]
+    fn rejects_empty_and_wrong_target_firmware() {
+        assert!(ensure_voyager_suffix(&mut Vec::new()).is_err());
+        let mut image = b"fixture".to_vec();
+        ensure_voyager_suffix(&mut image).unwrap();
+        image[9] ^= 1;
+        let length = image.len();
+        let crc = dfu_crc(&image[..length - 4]);
+        image[length - 4..].copy_from_slice(&crc);
+        assert!(ensure_voyager_suffix(&mut image).is_err());
+    }
 
     #[test]
     fn manifest_names_only_the_required_voyager_sources() {

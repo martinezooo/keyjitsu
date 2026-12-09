@@ -1935,6 +1935,7 @@ dependencies = [
  "clap",
  "core-foundation 0.10.1",
  "core-foundation-sys",
+ "crc32fast",
  "crossterm",
  "ctrlc",
  "directories",

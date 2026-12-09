@@ -478,6 +478,9 @@ pub fn build(spec: &BuildSpec, cancel: &Arc<AtomicBool>, log: &dyn Fn(String)) -
     if !bin.is_file() {
         bail!("compile finished but {} was not produced", bin.display());
     }
+    if managed {
+        crate::managed_qmk::finalize_voyager_bin(&bin)?;
+    }
     log(format!("Built {}", bin.display()));
     Ok(bin)
 }
@@ -500,7 +503,7 @@ pub(crate) fn compile_command(firmware: &Path, keymap: &str, managed: bool) -> R
         .args(["compile", "-kb", "zsa/voyager", "-km", keymap]);
     if managed {
         crate::managed_qmk::configure_qmk(&mut command, firmware)?;
-        command.args(["-e", "SKIP_GIT=yes"]);
+        command.args(["-e", "SKIP_GIT=yes", "-e", "DFU_SUFFIX_ARGS="]);
     }
     Ok(command)
 }
