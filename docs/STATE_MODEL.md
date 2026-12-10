@@ -16,7 +16,7 @@ The runtime derives one of five states. It does not store a separate "synced" bo
 | --- | --- | --- |
 | `VerifiedFirmware` | Connected firmware has a Keyjitsu state marker and its exact state exists locally. | May be called synced. Pending edits overlay this exact state. |
 | `OryxBaseline` | Connected serial identifies an Oryx revision but has no Keyjitsu state marker. | Show as an unverified Oryx baseline. Building is a bootstrap operation and must warn that unknown custom firmware cannot be reconstructed. |
-| `MissingFirmwareState` | Firmware contains a Keyjitsu marker but the matching local state is unavailable. | Never substitute Oryx. Render unknown state and block editing/building that could destroy unknown working behavior. |
+| `MissingFirmwareState` | Firmware contains a Keyjitsu marker but the matching local state is unavailable. | Never substitute Oryx. Report missing firmware state, offer exact matching backup restoration and block state-dependent editing/building until recovery. |
 | `UnknownDeviceIdentity` | Connected firmware identity cannot be parsed as an Oryx layout id. | Render unknown state and block state-dependent editing/building. |
 | `OfflineSnapshot` | No device is connected. | Cached data is a snapshot only and must not be presented as current device truth. |
 
