@@ -163,7 +163,7 @@ unsafe fn set_checked(item: Id, checked: bool) {
 unsafe fn build_status_item() -> Id {
     let bytes: Id = msg_send![
         class!(NSData),
-        dataWithBytes: ICON_BYTES.as_ptr(),
+        dataWithBytes: ICON_BYTES.as_ptr().cast::<std::ffi::c_void>(),
         length: ICON_BYTES.len()
     ];
     if bytes.is_null() {
