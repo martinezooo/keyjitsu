@@ -301,7 +301,7 @@ impl App {
                 } else {
                     "Editing this layer"
                 };
-                status_pill(ui, scope, pal::VIOLET_HI);
+                status_pill(ui, scope, pal::VIOLET_HI());
                 let mut global = self.minimap_global_enabled;
                 if toggle(ui, &mut global).changed() {
                     self.set_minimap_global_enabled(global);
@@ -309,7 +309,7 @@ impl App {
                 ui.label(
                     RichText::new("Use Global on all layers")
                         .size(11.5)
-                        .color(pal::TEXT_MUTED),
+                        .color(pal::TEXT_MUTED()),
                 );
                 if self.minimap_global_enabled && !self.minimap_edit_global {
                     ui.weak("Global settings are active.");
@@ -567,12 +567,12 @@ impl App {
             if self.binding_overlay {
                 if self.binding_draft.is_empty() {
                     ui.colored_label(
-                        pal::AMBER,
+                        pal::AMBER(),
                         "press the key or combo on the Voyager (release = save)…",
                     );
                 } else {
                     ui.colored_label(
-                        pal::AMBER,
+                        pal::AMBER(),
                         format!(
                             "combo: {} - release to save",
                             self.chord_label(&self.binding_draft.clone())
@@ -585,7 +585,7 @@ impl App {
                 }
             } else if !self.overlay_chord.is_empty() {
                 let label = self.chord_label(&self.overlay_chord.clone());
-                ui.label(RichText::new(format!("hold {label} → show minimap")).color(pal::TEXT));
+                ui.label(RichText::new(format!("hold {label} → show minimap")).color(pal::TEXT()));
                 if ui.button("rebind").clicked() {
                     self.binding_overlay = true;
                     self.binding_draft.clear();

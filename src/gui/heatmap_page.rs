@@ -61,8 +61,8 @@ impl App {
             ui.add_space(20.0);
             ui.vertical_centered(|ui| {
                 if let Some(e) = &self.heat_error {
-                    ui.colored_label(pal::RED, "Heatmap data could not be loaded.");
-                    ui.label(RichText::new(e).size(11.0).color(pal::TEXT_DIM));
+                    ui.colored_label(pal::RED(), "Heatmap data could not be loaded.");
+                    ui.label(RichText::new(e).size(11.0).color(pal::TEXT_DIM()));
                 } else {
                     ui.label("Connect the keyboard to collect statistics.");
                 }
@@ -89,8 +89,8 @@ impl App {
         // --- Stats summary card --------------------------------------------
         ui.add_space(10.0);
         egui::Frame::new()
-            .fill(pal::CARD)
-            .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+            .fill(pal::CARD())
+            .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
             .corner_radius(egui::CornerRadius::same(12))
             .inner_margin(egui::Margin::symmetric(16, 12))
             .show(ui, |ui| {
@@ -98,8 +98,8 @@ impl App {
                 ui.horizontal(|ui| {
                     let stat = |ui: &mut egui::Ui, value: String, label: &str| {
                         ui.vertical(|ui| {
-                            ui.label(RichText::new(value).strong().size(20.0).color(pal::TEXT));
-                            ui.label(RichText::new(label).size(11.0).color(pal::TEXT_DIM));
+                            ui.label(RichText::new(value).strong().size(20.0).color(pal::TEXT()));
+                            ui.label(RichText::new(label).size(11.0).color(pal::TEXT_DIM()));
                         });
                         ui.add_space(26.0);
                     };
@@ -117,7 +117,7 @@ impl App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if self.confirm_reset {
                             if ui
-                                .button(RichText::new("Really delete?").color(pal::RED))
+                                .button(RichText::new("Really delete?").color(pal::RED()))
                                 .clicked()
                             {
                                 if let Some((_, serial)) = &self.connected {
@@ -155,7 +155,7 @@ impl App {
                 });
                 if let Some(p) = &self.csv_saved {
                     ui.horizontal(|ui| {
-                        ui.colored_label(pal::GREEN, "✓ saved:");
+                        ui.colored_label(pal::GREEN(), "✓ saved:");
                         if ui
                             .link(
                                 RichText::new(p.display().to_string())
@@ -206,8 +206,8 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.add_space(pad);
                     egui::Frame::new()
-                        .fill(pal::CARD)
-                        .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+                        .fill(pal::CARD())
+                        .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
                         .corner_radius(egui::CornerRadius::same(14))
                         .inner_margin(egui::Margin::symmetric(14, 16))
                         .show(ui, |ui| {
@@ -252,7 +252,7 @@ impl App {
                                             ui.label(
                                                 RichText::new(context)
                                                     .size(10.5)
-                                                    .color(pal::TEXT_DIM),
+                                                    .color(pal::TEXT_DIM()),
                                             );
                                         }
                                     });
@@ -260,7 +260,9 @@ impl App {
                                 ui.add_space(8.0);
                                 // Legend: low → high gradient bar.
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new("low").size(11.0).color(pal::TEXT_DIM));
+                                    ui.label(
+                                        RichText::new("low").size(11.0).color(pal::TEXT_DIM()),
+                                    );
                                     let (bar, _) = ui.allocate_exact_size(
                                         egui::vec2(160.0, 8.0),
                                         egui::Sense::hover(),
@@ -278,7 +280,9 @@ impl App {
                                             widget::heat_color(t0 as f64),
                                         );
                                     }
-                                    ui.label(RichText::new("high").size(11.0).color(pal::TEXT_DIM));
+                                    ui.label(
+                                        RichText::new("high").size(11.0).color(pal::TEXT_DIM()),
+                                    );
                                 });
                             });
                         });
@@ -289,8 +293,8 @@ impl App {
             ui.vertical(|ui| {
                 ui.set_width(right_w);
                 egui::Frame::new()
-                    .fill(pal::CARD)
-                    .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+                    .fill(pal::CARD())
+                    .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
                     .corner_radius(egui::CornerRadius::same(12))
                     .inner_margin(egui::Margin::same(14))
                     .show(ui, |ui| {
@@ -299,13 +303,13 @@ impl App {
                             RichText::new("Ranking")
                                 .strong()
                                 .size(14.5)
-                                .color(pal::TEXT),
+                                .color(pal::TEXT()),
                         );
                         if self.heat_layer.is_none() {
                             ui.label(
                                 RichText::new("All layers · summed by physical key")
                                     .size(10.5)
-                                    .color(pal::TEXT_DIM),
+                                    .color(pal::TEXT_DIM()),
                             );
                         }
                         ui.add_space(8.0);
@@ -313,7 +317,7 @@ impl App {
                             ui.label(
                                 RichText::new("No key presses recorded.")
                                     .size(12.0)
-                                    .color(pal::TEXT_DIM),
+                                    .color(pal::TEXT_DIM()),
                             );
                         }
                         let max = ranked.first().map(|(_, c)| *c).unwrap_or(1) as f32;
@@ -335,7 +339,7 @@ impl App {
                                     egui::Label::new(
                                         RichText::new(format!("{}", rank + 1))
                                             .size(11.0)
-                                            .color(pal::TEXT_DIM),
+                                            .color(pal::TEXT_DIM()),
                                     ),
                                 );
                                 let response = ui.add_sized(
@@ -360,7 +364,7 @@ impl App {
                                             format_thousands(*count)
                                         ))
                                         .size(10.5)
-                                        .color(pal::TEXT_DIM),
+                                        .color(pal::TEXT_DIM()),
                                     )
                                     .halign(egui::Align::RIGHT),
                                 );
