@@ -291,6 +291,8 @@ pub struct Config {
     /// Only a new data directory opts in. Existing configs without this field
     /// retain the familiar workspace after an update.
     pub first_run_pending: bool,
+    /// App chrome in light mode (default dark).
+    pub light_mode: bool,
     /// Matrix position `[row, col]` of the key that summons the overlay.
     pub overlay_trigger: Option<[u8; 2]>,
     /// Chord (one or more matrix positions held together) that shows the

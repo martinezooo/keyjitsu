@@ -12,12 +12,12 @@ impl App {
                 RichText::new("Welcome to Keyjitsu")
                     .strong()
                     .size(29.0)
-                    .color(pal::TEXT),
+                    .color(pal::TEXT()),
             );
             ui.label(
                 RichText::new("Your Voyager, managed locally. No account required.")
                     .size(14.0)
-                    .color(pal::TEXT_MUTED),
+                    .color(pal::TEXT_MUTED()),
             );
             ui.add_space(18.0);
 
@@ -54,7 +54,7 @@ impl App {
                     status_dot(ui, true);
                     ui.label(
                         RichText::new("Firmware tools ready")
-                            .color(pal::GREEN)
+                            .color(pal::GREEN())
                             .strong(),
                     );
                 });
@@ -83,7 +83,7 @@ impl App {
                 let response = if self.env.is_ready() {
                     ui.add(
                         egui::Button::new(RichText::new(label).color(Color32::WHITE))
-                            .fill(pal::VIOLET),
+                            .fill(pal::VIOLET()),
                     )
                 } else {
                     ui.button(label)

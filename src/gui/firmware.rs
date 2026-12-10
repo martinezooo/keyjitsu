@@ -449,51 +449,55 @@ impl App {
                 (
                     "Writing firmware",
                     "Keep Keyjitsu open and the keyboard connected.",
-                    pal::AMBER,
+                    pal::AMBER(),
                 )
             } else if unknown_state {
                 match self.device_state_kind() {
                     DeviceStateKind::MissingFirmwareState => (
                         "Firmware state missing",
                         "Voyager connected. Restore a matching backup.",
-                        pal::AMBER,
+                        pal::AMBER(),
                     ),
                     _ => (
                         "Unrecognized firmware",
                         "Voyager connected. Building is blocked.",
-                        pal::AMBER,
+                        pal::AMBER(),
                     ),
                 }
             } else if pending > 0 {
                 match &blocker {
-                    Some(reason) => ("Draft ready · action required", reason.as_str(), pal::AMBER),
+                    Some(reason) => (
+                        "Draft ready · action required",
+                        reason.as_str(),
+                        pal::AMBER(),
+                    ),
                     None => (
                         "Draft ready",
                         "Review changes before publishing.",
-                        pal::AMBER,
+                        pal::AMBER(),
                     ),
                 }
             } else if self.firmware_state_verified() {
                 (
                     "Keyboard is up to date",
                     "No unpublished firmware changes.",
-                    pal::GREEN,
+                    pal::GREEN(),
                 )
             } else if self.device_state_kind() == DeviceStateKind::RecoveredLocalBuild {
                 (
                     "Local state restored",
                     "No unpublished firmware changes.",
-                    pal::GREEN,
+                    pal::GREEN(),
                 )
             } else {
                 (
                     "No unpublished changes",
                     "Select a key or layer to start editing.",
-                    pal::TEXT_MUTED,
+                    pal::TEXT_MUTED(),
                 )
             };
 
-            status_dot(ui, color == pal::GREEN);
+            status_dot(ui, color == pal::GREEN());
             // Leave room for the Review / Build buttons on the right; long
             // reasons truncate here and show in full on hover.
             let text_w = (ui.available_width() - 400.0).max(180.0);
@@ -504,7 +508,7 @@ impl App {
                         .truncate(),
                 );
                 ui.add(
-                    egui::Label::new(RichText::new(detail).size(10.5).color(pal::TEXT_DIM))
+                    egui::Label::new(RichText::new(detail).size(10.5).color(pal::TEXT_DIM()))
                         .truncate(),
                 )
                 .on_hover_text(detail);
@@ -522,7 +526,7 @@ impl App {
                             if pending == 1 { "" } else { "s" }
                         ))
                         .strong()
-                        .color(pal::AMBER),
+                        .color(pal::AMBER()),
                     )
                     .on_hover_text("Jump to the next changed key.");
                 if review.clicked() {
@@ -533,17 +537,17 @@ impl App {
                         self.review_cursor = idx + 1;
                     }
                 }
-                ui.menu_button(RichText::new("▾").strong().color(pal::AMBER), |ui| {
+                ui.menu_button(RichText::new("▾").strong().color(pal::AMBER()), |ui| {
                     ui.set_min_width(340.0);
                     ui.label(
                         RichText::new("Next firmware build")
                             .strong()
-                            .color(pal::TEXT),
+                            .color(pal::TEXT()),
                     );
                     ui.label(
                         RichText::new("Click a change to jump to it.")
                             .size(10.5)
-                            .color(pal::TEXT_DIM),
+                            .color(pal::TEXT_DIM()),
                     );
                     ui.separator();
                     for change in &pending_items {
@@ -553,7 +557,7 @@ impl App {
                                     .add(
                                         egui::Button::new(
                                             RichText::new(format!("• {}", change.label))
-                                                .color(pal::TEXT_MUTED),
+                                                .color(pal::TEXT_MUTED()),
                                         )
                                         .frame(false),
                                     )
@@ -566,7 +570,7 @@ impl App {
                             None => {
                                 ui.label(
                                     RichText::new(format!("• {}", change.label))
-                                        .color(pal::TEXT_MUTED),
+                                        .color(pal::TEXT_MUTED()),
                                 );
                             }
                         }
@@ -606,7 +610,7 @@ impl App {
                                     .strong()
                                     .color(Color32::WHITE),
                             )
-                            .fill(pal::VIOLET)
+                            .fill(pal::VIOLET())
                             .min_size(egui::vec2(126.0, 32.0)),
                         )
                         .on_disabled_hover_text(why)
@@ -626,7 +630,7 @@ impl App {
     pub(super) fn ui_firmware_recovery(&mut self, ui: &mut egui::Ui) {
         match self.device_state_kind() {
             DeviceStateKind::MissingFirmwareState => {
-                ui.colored_label(pal::AMBER, "Firmware state missing");
+                ui.colored_label(pal::AMBER(), "Firmware state missing");
                 ui.weak("Restore a matching backup to edit this firmware. No flashing.");
                 let idle = !self.setup_busy && !self.build_busy && !self.flash_in_progress();
                 if ui
@@ -647,11 +651,11 @@ impl App {
                     }
                 }
                 if let Some(error) = &self.firmware_restore_error {
-                    ui.colored_label(pal::RED, error);
+                    ui.colored_label(pal::RED(), error);
                 }
             }
             DeviceStateKind::UnknownDeviceIdentity => {
-                ui.colored_label(pal::AMBER, "Unrecognized firmware");
+                ui.colored_label(pal::AMBER(), "Unrecognized firmware");
                 ui.weak("Building is blocked to protect your layout.");
             }
             _ => {}
@@ -701,11 +705,11 @@ impl App {
         let blocker = self.publish_blocker();
         if let Some(reason) = &blocker {
             if !recovery_needed || self.setup_busy || self.build_busy || self.flash_in_progress() {
-                ui.colored_label(pal::AMBER, reason);
+                ui.colored_label(pal::AMBER(), reason);
             }
         } else if pending > 0 {
             ui.colored_label(
-                pal::AMBER,
+                pal::AMBER(),
                 format!(
                     "{pending} pending change{}",
                     if pending == 1 { "" } else { "s" }
@@ -722,7 +726,7 @@ impl App {
                 .add_enabled(
                     can,
                     egui::Button::new(RichText::new("⚙ Build firmware").color(Color32::WHITE))
-                        .fill(pal::VIOLET),
+                        .fill(pal::VIOLET()),
                 )
                 .on_disabled_hover_text(why.clone())
                 .clicked()
@@ -733,7 +737,7 @@ impl App {
                 .add_enabled(
                     can,
                     egui::Button::new(RichText::new("⚡ Build & flash").color(Color32::WHITE))
-                        .fill(pal::VIOLET),
+                        .fill(pal::VIOLET()),
                 )
                 .on_disabled_hover_text(why)
                 .clicked()
@@ -768,13 +772,13 @@ impl App {
         });
 
         if let Some(e) = &self.file_action_error {
-            ui.colored_label(pal::RED, e);
+            ui.colored_label(pal::RED(), e);
         }
 
         if let Some(bin) = self.last_build_bin.clone() {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.colored_label(pal::GREEN, "Built");
+                ui.colored_label(pal::GREEN(), "Built");
                 if ui
                     .link(
                         RichText::new(bin.file_name().unwrap_or_default().to_string_lossy())
@@ -812,7 +816,7 @@ impl App {
                             RichText::new(&self.build_log)
                                 .monospace()
                                 .size(11.0)
-                                .color(pal::TEXT_MUTED),
+                                .color(pal::TEXT_MUTED()),
                         );
                     });
             });
@@ -925,7 +929,7 @@ impl App {
                     .add_enabled(
                         allowed,
                         egui::Button::new(RichText::new(action).color(Color32::WHITE))
-                            .fill(pal::VIOLET),
+                            .fill(pal::VIOLET()),
                     )
                     .on_hover_text("Install firmware build tools without flashing the keyboard.")
                     .clicked()
@@ -940,7 +944,7 @@ impl App {
                 ui.label("Setup canceled. Resume when ready.");
             } else if let Some(Err(message)) = &self.setup_result {
                 ui.colored_label(
-                    pal::AMBER,
+                    pal::AMBER(),
                     "Setup incomplete. Retry or continue with limited functionality.",
                 );
                 egui::CollapsingHeader::new("Setup error details").show(ui, |ui| {
@@ -961,7 +965,7 @@ impl App {
                                 RichText::new(&self.setup_log)
                                     .monospace()
                                     .size(11.0)
-                                    .color(pal::TEXT_MUTED),
+                                    .color(pal::TEXT_MUTED()),
                             );
                         });
                 });
@@ -1116,7 +1120,7 @@ impl App {
                 ui.label(
                     RichText::new("Writing firmware - do not unplug")
                         .size(11.0)
-                        .color(pal::TEXT_DIM),
+                        .color(pal::TEXT_DIM()),
                 );
             }
         });
@@ -1139,10 +1143,10 @@ impl App {
                 ui.add(ProgressBar::new(*fraction).show_percentage());
             }
             Some(FlashState::Done) => {
-                ui.colored_label(pal::GREEN, "Flash complete. Reconnecting…");
+                ui.colored_label(pal::GREEN(), "Flash complete. Reconnecting…");
             }
             Some(FlashState::Failed(e)) => {
-                ui.colored_label(pal::RED, e);
+                ui.colored_label(pal::RED(), e);
             }
         }
     }

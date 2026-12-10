@@ -44,13 +44,13 @@ impl App {
             page_header(ui, "Settings", "");
 
             let fw_pill = if self.setup_busy {
-                ("Installing…".to_string(), pal::AMBER)
+                ("Installing…".to_string(), pal::AMBER())
             } else if self.build_busy {
-                ("Building…".to_string(), pal::AMBER)
+                ("Building…".to_string(), pal::AMBER())
             } else if self.env.is_ready() {
-                ("Tools ready".to_string(), pal::GREEN)
+                ("Tools ready".to_string(), pal::GREEN())
             } else {
-                ("Setup required".to_string(), pal::AMBER)
+                ("Setup required".to_string(), pal::AMBER())
             };
             tool_card(
                 ui,
@@ -68,18 +68,18 @@ impl App {
 
             let profile_pill = match list_profiles() {
                 Ok(saved) => match self.active_profile.as_deref() {
-                    Some(active) => (format!("Active · {active}"), pal::GREEN),
-                    None if saved.is_empty() => ("No saved layouts".to_string(), pal::TEXT_DIM),
+                    Some(active) => (format!("Active · {active}"), pal::GREEN()),
+                    None if saved.is_empty() => ("No saved layouts".to_string(), pal::TEXT_DIM()),
                     None => (
                         format!(
                             "{} saved layout{}",
                             saved.len(),
                             if saved.len() == 1 { "" } else { "s" }
                         ),
-                        pal::TEXT_DIM,
+                        pal::TEXT_DIM(),
                     ),
                 },
-                Err(_) => ("Storage error".to_string(), pal::RED),
+                Err(_) => ("Storage error".to_string(), pal::RED()),
             };
             tool_card(
                 ui,
@@ -92,15 +92,15 @@ impl App {
             );
 
             let backup_pill = if self.migration_restart_ready {
-                ("Ready to restore".to_string(), pal::AMBER)
+                ("Ready to restore".to_string(), pal::AMBER())
             } else if let Some((ok, _)) = &self.migration_status {
                 if *ok {
-                    ("Last action succeeded".to_string(), pal::GREEN)
+                    ("Last action succeeded".to_string(), pal::GREEN())
                 } else {
-                    ("Needs attention".to_string(), pal::RED)
+                    ("Needs attention".to_string(), pal::RED())
                 }
             } else {
-                ("Portable ZIP".to_string(), pal::TEXT_DIM)
+                ("Portable ZIP".to_string(), pal::TEXT_DIM())
             };
             tool_card(
                 ui,
@@ -134,7 +134,7 @@ impl App {
             if ui
                 .add(
                     egui::Button::new(RichText::new("Save current layout…").color(Color32::WHITE))
-                        .fill(pal::VIOLET),
+                        .fill(pal::VIOLET()),
                 )
                 .clicked()
             {
@@ -144,7 +144,7 @@ impl App {
             ui.label(
                 RichText::new("Restore target:")
                     .size(11.5)
-                    .color(pal::TEXT_DIM),
+                    .color(pal::TEXT_DIM()),
             );
             self.layout_profile_controls(ui);
         });
@@ -161,7 +161,7 @@ impl App {
             if ui
                 .add(
                     egui::Button::new(RichText::new("Export backup…").color(Color32::WHITE))
-                        .fill(pal::VIOLET),
+                        .fill(pal::VIOLET()),
                 )
                 .clicked()
             {
@@ -228,14 +228,14 @@ impl App {
         });
         if let Some((ok, message)) = &self.migration_status {
             ui.add_space(4.0);
-            ui.colored_label(if *ok { pal::GREEN } else { pal::RED }, message);
+            ui.colored_label(if *ok { pal::GREEN() } else { pal::RED() }, message);
         }
         if self.migration_restart_ready {
             ui.add_space(4.0);
             if ui
                 .add(
                     egui::Button::new(RichText::new("Restart and restore").color(Color32::WHITE))
-                        .fill(pal::VIOLET),
+                        .fill(pal::VIOLET()),
                 )
                 .clicked()
             {
@@ -265,9 +265,9 @@ impl App {
         centered_page(ui, PAGE_MAX_WIDTH, |ui| {
             page_header(ui, "Autolayer", "Switch layers by active app.");
             let pill = if !cfg!(target_os = "macos") {
-                ("macOS only".to_string(), pal::TEXT_DIM)
+                ("macOS only".to_string(), pal::TEXT_DIM())
             } else if self.autolayer_enabled && self.connected.is_none() {
-                ("On · waiting for Voyager".to_string(), pal::AMBER)
+                ("On · waiting for Voyager".to_string(), pal::AMBER())
             } else if self.autolayer_enabled {
                 (
                     format!(
@@ -275,10 +275,10 @@ impl App {
                         self.rules.len(),
                         if self.rules.len() == 1 { "" } else { "s" }
                     ),
-                    pal::GREEN,
+                    pal::GREEN(),
                 )
             } else {
-                ("Off".to_string(), pal::TEXT_DIM)
+                ("Off".to_string(), pal::TEXT_DIM())
             };
             card(ui, "Rules", |ui| {
                 ui.horizontal(|ui| {
@@ -300,7 +300,7 @@ impl App {
                     .map(|e| format!("{e:#}"));
             }
             if let Some(e) = &self.autostart_error {
-                ui.colored_label(pal::RED, format!("Startup failed: {e}"));
+                ui.colored_label(pal::RED(), format!("Startup failed: {e}"));
             }
             egui::CollapsingHeader::new("Startup details").show(ui, |ui| {
                 if let Some(p) = crate::platform::autostart_location() {
@@ -317,11 +317,11 @@ impl App {
         }
 
         ui.add_space(6.0);
-        ui.label(RichText::new("Updates").strong().color(pal::TEXT));
+        ui.label(RichText::new("Updates").strong().color(pal::TEXT()));
         ui.label(
             RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
                 .size(11.5)
-                .color(pal::TEXT_DIM),
+                .color(pal::TEXT_DIM()),
         );
         if toggle_row(
             ui,
@@ -351,12 +351,12 @@ impl App {
             }
             if busy {
                 ui.spinner();
-                ui.label(RichText::new("Checking…").size(11.5).color(pal::TEXT_DIM));
+                ui.label(RichText::new("Checking…").size(11.5).color(pal::TEXT_DIM()));
             }
         });
         match &self.update_state {
             Some(UpdateCheck::UpToDate) => {
-                ui.colored_label(pal::GREEN, "Up to date");
+                ui.colored_label(pal::GREEN(), "Up to date");
             }
             Some(UpdateCheck::Available {
                 tag,
@@ -369,7 +369,7 @@ impl App {
                 #[cfg(target_os = "macos")]
                 let missing_asset = _asset.is_none();
                 ui.colored_label(
-                    pal::AMBER,
+                    pal::AMBER(),
                     format!("Version {} available", update::version_label(&tag)),
                 );
                 ui.horizontal_wrapped(|ui| {
@@ -405,12 +405,12 @@ impl App {
                     ui.label(
                         RichText::new("Manual installation required.")
                             .size(11.0)
-                            .color(pal::TEXT_DIM),
+                            .color(pal::TEXT_DIM()),
                     );
                 }
             }
             Some(UpdateCheck::Error(e)) => {
-                ui.colored_label(pal::RED, "Update check failed. Try again.");
+                ui.colored_label(pal::RED(), "Update check failed. Try again.");
                 egui::CollapsingHeader::new("Check error details").show(ui, |ui| {
                     ui.label(e);
                 });
@@ -426,14 +426,14 @@ impl App {
                 });
             }
             if let Some(error) = &self.update_download_error {
-                ui.colored_label(pal::RED, "Update failed. Current app unchanged.");
+                ui.colored_label(pal::RED(), "Update failed. Current app unchanged.");
                 egui::CollapsingHeader::new("Update error details").show(ui, |ui| {
                     ui.label(error);
                 });
             }
             if let Some(ready) = &self.update_ready {
                 ui.colored_label(
-                    pal::GREEN,
+                    pal::GREEN(),
                     format!(
                         "Version {} verified",
                         update::version_label(&ready.release_tag)
@@ -442,7 +442,7 @@ impl App {
                 ui.label(
                     RichText::new("Restarts Keyjitsu. Your data is preserved.")
                         .size(11.0)
-                        .color(pal::TEXT_DIM),
+                        .color(pal::TEXT_DIM()),
                 );
                 let blocker = update_install_blocker(
                     self.setup_busy,
@@ -450,7 +450,7 @@ impl App {
                     self.flash_in_progress() || flash_is_writing(self.flash_state.as_ref()),
                 );
                 if let Some(reason) = blocker {
-                    ui.colored_label(pal::AMBER, reason);
+                    ui.colored_label(pal::AMBER(), reason);
                 }
                 if ui
                     .add_enabled(
@@ -502,7 +502,7 @@ impl App {
                 }
             }
             if self.diagnostics.error().is_some() {
-                ui.colored_label(pal::AMBER, "Diagnostic log unavailable.");
+                ui.colored_label(pal::AMBER(), "Diagnostic log unavailable.");
             }
         });
     }
@@ -510,7 +510,7 @@ impl App {
     pub(super) fn ui_performance(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let c = self.perf_live;
-            let col = if c > 25.0 { pal::AMBER } else { pal::GREEN };
+            let col = if c > 25.0 { pal::AMBER() } else { pal::GREEN() };
             ui.label("app CPU:");
             ui.label(
                 RichText::new(format!("{c:.1}%"))
@@ -549,7 +549,7 @@ impl App {
             let mut stop = false;
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new(format!("sampling - {phase}")).color(pal::VIOLET_HI));
+                ui.label(RichText::new(format!("sampling - {phase}")).color(pal::VIOLET_HI()));
                 ui.weak(format!("{}s left · {n} samples", remaining.as_secs()));
                 stop = ui.button("stop").clicked();
             });
@@ -558,7 +558,7 @@ impl App {
             }
         } else {
             ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(RichText::new("▶ Start 5-min sample").color(Color32::WHITE)).fill(pal::VIOLET)).clicked() {
+                if ui.add(egui::Button::new(RichText::new("▶ Start 5-min sample").color(Color32::WHITE)).fill(pal::VIOLET())).clicked() {
                     self.start_perf_observe();
                 }
                 if ui
@@ -597,11 +597,11 @@ impl App {
                         ui.label(&m.label).on_hover_text(format!("{} samples", m.n));
                         // avg as a small bar + number
                         ui.horizontal(|ui| {
-                            perf_bar(ui, m.avg / scale, pal::VIOLET);
+                            perf_bar(ui, m.avg / scale, pal::VIOLET());
                             ui.label(format!("{:.1}%", m.avg));
                         });
                         ui.horizontal(|ui| {
-                            perf_bar(ui, m.max / scale, pal::AMBER);
+                            perf_bar(ui, m.max / scale, pal::AMBER());
                             ui.label(format!("{:.1}%", m.max));
                         });
                         ui.end_row();
@@ -629,7 +629,7 @@ impl App {
         );
 
         let render_board = |ui: &mut egui::Ui, a: &mut Anim| {
-            ui.label(RichText::new("BOARD").size(10.5).color(pal::TEXT_DIM));
+            ui.label(RichText::new("BOARD").size(10.5).color(pal::TEXT_DIM()));
             ui.add_space(3.0);
             let sel_text = if a.effect == Effect::Custom {
                 format!("★ {}", a.custom_name)
@@ -675,18 +675,22 @@ impl App {
             ui.add_space(6.0);
             if a.effect.uses_color() {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Color").size(11.0).color(pal::TEXT_DIM));
+                    ui.label(RichText::new("Color").size(11.0).color(pal::TEXT_DIM()));
                     ui.color_edit_button_srgb(&mut a.color);
                 });
             }
             if a.effect != Effect::Off {
-                ui.label(RichText::new("Speed").size(10.5).color(pal::TEXT_DIM));
+                ui.label(RichText::new("Speed").size(10.5).color(pal::TEXT_DIM()));
                 ui.add_sized(
                     [210.0, 18.0],
                     egui::Slider::new(&mut a.speed, 0.2..=3.0).show_value(false),
                 );
             }
-            ui.label(RichText::new("Brightness").size(10.5).color(pal::TEXT_DIM));
+            ui.label(
+                RichText::new("Brightness")
+                    .size(10.5)
+                    .color(pal::TEXT_DIM()),
+            );
             ui.add_sized(
                 [210.0, 18.0],
                 egui::Slider::new(&mut a.brightness, 0.05..=1.0).show_value(false),
@@ -697,7 +701,7 @@ impl App {
             ui.label(
                 RichText::new("ON KEY PRESS")
                     .size(10.5)
-                    .color(pal::TEXT_DIM),
+                    .color(pal::TEXT_DIM()),
             );
             ui.add_space(3.0);
             egui::ComboBox::from_id_salt("pressfx")
@@ -711,7 +715,7 @@ impl App {
             if a.press_effect != rgb_anim::PressEffect::None {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Color").size(11.0).color(pal::TEXT_DIM));
+                    ui.label(RichText::new("Color").size(11.0).color(pal::TEXT_DIM()));
                     ui.color_edit_button_srgb(&mut a.press_color);
                 });
             }
@@ -719,7 +723,7 @@ impl App {
             ui.label(
                 RichText::new("Global fallback for keys without their own Layout assignment.")
                     .size(10.5)
-                    .color(pal::TEXT_DIM),
+                    .color(pal::TEXT_DIM()),
             );
         };
 
@@ -801,14 +805,14 @@ impl App {
         if !self.guard_enabled {
             return (
                 "Guard · off".into(),
-                pal::TEXT_DIM,
+                pal::TEXT_DIM(),
                 "Built-in keyboard guard is off.".into(),
             );
         }
         if let Some(e) = &self.guard_error {
             return (
                 "Guard · failed".into(),
-                pal::RED,
+                pal::RED(),
                 format!("Guard failed: {e}"),
             );
         }
@@ -816,13 +820,13 @@ impl App {
             return if self.connected.is_some() {
                 (
                     "Guard · starting".into(),
-                    pal::AMBER,
+                    pal::AMBER(),
                     "Guard is enabled and waiting for the remap to engage.".into(),
                 )
             } else {
                 (
                     "Guard · armed".into(),
-                    pal::TEXT_DIM,
+                    pal::TEXT_DIM(),
                     "Guard is enabled and will engage when the Voyager connects.".into(),
                 )
             };
@@ -830,7 +834,7 @@ impl App {
         if !self.guard_hidutil_ok {
             return (
                 "Guard · failed".into(),
-                pal::RED,
+                pal::RED(),
                 "hidutil no longer reports the remap as applied.".into(),
             );
         }
@@ -838,22 +842,22 @@ impl App {
         match self.guard_test_result {
             Some(GuardTestOutcome::Blocked) => (
                 "Guard · verified".into(),
-                pal::GREEN,
+                pal::GREEN(),
                 "Functional test confirmed that no key press reached macOS during the test window.".into(),
             ),
             Some(GuardTestOutcome::Leaked) => (
                 "Guard · leak detected".into(),
-                pal::RED,
+                pal::RED(),
                 "A functional test detected a key press getting through the built-in keyboard guard.".into(),
             ),
             Some(GuardTestOutcome::PermissionNeeded) => (
                 "Guard · unverified".into(),
-                pal::AMBER,
+                pal::AMBER(),
                 "The remap is applied, but Input Monitoring permission is needed for a functional test.".into(),
             ),
             None => (
                 "Guard · unverified".into(),
-                pal::AMBER,
+                pal::AMBER(),
                 "hidutil reports the remap as applied, but that does not prove the built-in keyboard is blocked. Run Test the guard in Settings.".into(),
             ),
         }
@@ -879,7 +883,7 @@ impl App {
             };
             ui.colored_label(color, label).on_hover_text(details);
             if let Some(e) = &self.guard_error {
-                ui.colored_label(pal::RED, e);
+                ui.colored_label(pal::RED(), e);
             }
             if self.guard.is_some() {
                 self.ui_guard_test(ui);
@@ -912,12 +916,12 @@ impl App {
             RichText::new("Guard test")
                 .strong()
                 .size(12.5)
-                .color(pal::TEXT),
+                .color(pal::TEXT()),
         );
         ui.label(
             RichText::new("Verify that the built-in keyboard is blocked.")
                 .size(11.0)
-                .color(pal::TEXT_DIM),
+                .color(pal::TEXT_DIM()),
         );
         ui.add_space(4.0);
         if self.guard_test_rx.is_some() {
@@ -928,7 +932,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.colored_label(
-                    pal::AMBER,
+                    pal::AMBER(),
                     format!("Press a built-in keyboard key ({left}s)."),
                 );
             });
@@ -936,27 +940,27 @@ impl App {
         }
         match self.guard_test_result {
             Some(GuardTestOutcome::Blocked) => {
-                ui.colored_label(pal::GREEN, "No key presses reached macOS.");
+                ui.colored_label(pal::GREEN(), "No key presses reached macOS.");
                 if ui.button("Test again").clicked() {
                     self.start_guard_test();
                 }
             }
             Some(GuardTestOutcome::Leaked) => {
                 ui.colored_label(
-                    pal::RED,
+                    pal::RED(),
                     "A key press got through. Guard is not fully effective.",
                 );
                 ui.label(
                     RichText::new("Do not rely on the guard alone. Avoid accidental presses on the built-in keyboard.")
                         .size(11.0)
-                        .color(pal::TEXT_MUTED),
+                        .color(pal::TEXT_MUTED()),
                 );
                 if ui.button("Test again").clicked() {
                     self.start_guard_test();
                 }
             }
             Some(GuardTestOutcome::PermissionNeeded) => {
-                ui.colored_label(pal::AMBER, "Input Monitoring permission required.");
+                ui.colored_label(pal::AMBER(), "Input Monitoring permission required.");
                 ui.horizontal(|ui| {
                     if ui.button("Open Input Monitoring settings").clicked() {
                         if let Err(e) = crate::platform::open_url(
@@ -973,14 +977,14 @@ impl App {
                 ui.label(
                     RichText::new("Enable Keyjitsu, restart it, then test again.")
                         .size(11.0)
-                        .color(pal::TEXT_MUTED),
+                        .color(pal::TEXT_MUTED()),
                 );
             }
             None => {
                 if ui
                     .add(
                         egui::Button::new(RichText::new("⚡ Test the guard").color(Color32::WHITE))
-                            .fill(pal::VIOLET),
+                            .fill(pal::VIOLET()),
                     )
                     .clicked()
                 {
@@ -1019,11 +1023,11 @@ impl App {
                             RichText::new(&front.bundle)
                                 .size(11.5)
                                 .monospace()
-                                .color(pal::TEXT_MUTED),
+                                .color(pal::TEXT_MUTED()),
                         );
                         match hit {
                             Some(r) => ui.colored_label(
-                                pal::GREEN,
+                                pal::GREEN(),
                                 format!("→ {}", self.layer_name(r.layer)),
                             ),
                             None => ui.weak("→ base"),
@@ -1041,7 +1045,7 @@ impl App {
                 ui.label(
                     RichText::new("No rules yet. Add one from a running app below.")
                         .size(12.0)
-                        .color(pal::TEXT_DIM),
+                        .color(pal::TEXT_DIM()),
                 );
                 ui.add_space(2.0);
             }
@@ -1144,7 +1148,7 @@ impl App {
                     if ui
                         .add(
                             egui::Button::new(RichText::new("Save & apply").color(Color32::WHITE))
-                                .fill(pal::VIOLET),
+                                .fill(pal::VIOLET()),
                         )
                         .clicked()
                     {
@@ -1156,7 +1160,7 @@ impl App {
                             self.autolayer = None;
                         }
                     }
-                    status_pill(ui, "unsaved rules", pal::AMBER);
+                    status_pill(ui, "unsaved rules", pal::AMBER());
                 });
             }
 

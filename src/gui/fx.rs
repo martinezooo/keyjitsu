@@ -47,7 +47,7 @@ impl App {
             page_header(ui, "FX Studio", "");
 
             if let Some(label) = self.fx_test_status() {
-                status_pill(ui, &label, pal::VIOLET_HI);
+                status_pill(ui, &label, pal::VIOLET_HI());
                 ui.add_space(6.0);
             }
 
@@ -136,7 +136,7 @@ impl App {
             ui.add_space(6.0);
 
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Effect").size(11.0).color(pal::TEXT_DIM));
+                ui.label(RichText::new("Effect").size(11.0).color(pal::TEXT_DIM()));
                 match self.fx_library_group() {
                     FxLibraryGroup::BuiltIn => {
                         let selected = match self.fx_sel {
@@ -317,11 +317,11 @@ impl App {
                 FxSel::Press(e) => (e.label().to_string(), e.uses_color(), true),
                 FxSel::Custom(_) => unreachable!(),
             };
-            ui.label(RichText::new(name).strong().size(15.0).color(pal::TEXT));
+            ui.label(RichText::new(name).strong().size(15.0).color(pal::TEXT()));
             ui.label(
                 RichText::new("Built-in preset · test it first or save your own editable copy.")
                     .size(11.5)
-                    .color(pal::TEXT_DIM),
+                    .color(pal::TEXT_DIM()),
             );
             ui.add_space(8.0);
 
@@ -520,10 +520,10 @@ impl App {
                     self.rename_custom_fx(i, name);
                 }
                 if let Some(error) = self.persist_error.as_deref() {
-                    ui.colored_label(pal::RED, "Save failed")
+                    ui.colored_label(pal::RED(), "Save failed")
                         .on_hover_text(error);
                 } else {
-                    ui.colored_label(pal::GREEN, "✓ Saved automatically");
+                    ui.colored_label(pal::GREEN(), "✓ Saved automatically");
                 }
             });
             ui.add_space(6.0);
@@ -539,7 +539,7 @@ impl App {
             let n_steps = self.custom_fx[i].steps.len();
             self.fx_step = self.fx_step.min(n_steps.saturating_sub(1));
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("STEPS").size(10.5).color(pal::TEXT_DIM));
+                ui.label(RichText::new("STEPS").size(10.5).color(pal::TEXT_DIM()));
                 for step_i in 0..n_steps {
                     let step = &self.custom_fx[i].steps[step_i];
                     let label = format!(
@@ -598,7 +598,7 @@ impl App {
         ui.label(
             RichText::new(format!("CURRENT STEP · {} KEYS", key_count))
                 .size(10.5)
-                .color(pal::TEXT_DIM),
+                .color(pal::TEXT_DIM()),
         );
         fx_field(ui, "Color", |ui| {
             *dirty |= ui
@@ -616,7 +616,7 @@ impl App {
                 .changed();
         });
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Move keys").size(11.0).color(pal::TEXT_DIM));
+            ui.label(RichText::new("Move keys").size(11.0).color(pal::TEXT_DIM()));
             let mut mv = None;
             if ui.small_button("←").on_hover_text("Nudge left").clicked() {
                 mv = Some((-1.0, 0.0));
@@ -642,7 +642,7 @@ impl App {
             }
             if self.custom_fx[i].steps.len() > 1 {
                 if self.fx_delete_step_confirm == Some((i, step_i)) {
-                    ui.colored_label(pal::RED, "Delete this step?");
+                    ui.colored_label(pal::RED(), "Delete this step?");
                     if ui.small_button("Keep").clicked() {
                         self.fx_delete_step_confirm = None;
                     }
@@ -661,7 +661,7 @@ impl App {
     }
 
     fn fx_playback_controls(&mut self, ui: &mut egui::Ui, i: usize, dirty: &mut bool) {
-        ui.label(RichText::new("PLAYBACK").size(10.5).color(pal::TEXT_DIM));
+        ui.label(RichText::new("PLAYBACK").size(10.5).color(pal::TEXT_DIM()));
         let speed_text = format!("{:.2}×", self.custom_fx[i].speed);
         fx_field(ui, "Tempo", |ui| {
             *dirty |= ui
@@ -710,7 +710,7 @@ impl App {
                 .add_enabled(
                     self.connected.is_some(),
                     egui::Button::new(RichText::new("⚡ Test on keyboard").color(Color32::WHITE))
-                        .fill(pal::VIOLET),
+                        .fill(pal::VIOLET()),
                 )
                 .on_disabled_hover_text("Plug in the Voyager to test effects")
                 .clicked()
@@ -732,7 +732,7 @@ impl App {
         if self.fx_delete_confirm == Some(i) {
             let name = self.custom_fx[i].name.clone();
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(pal::RED, format!("Delete “{name}”?"));
+                ui.colored_label(pal::RED(), format!("Delete “{name}”?"));
                 if ui.button("Keep").clicked() {
                     self.fx_delete_confirm = None;
                 }
@@ -796,7 +796,7 @@ impl App {
                     "Click keys to include or remove them from this step."
                 })
                 .size(11.5)
-                .color(pal::TEXT_DIM),
+                .color(pal::TEXT_DIM()),
             );
             ui.add_space(6.0);
             let n = self.geometry().len();
@@ -966,7 +966,7 @@ impl App {
 
 fn fx_field(ui: &mut egui::Ui, label: &str, body: impl FnOnce(&mut egui::Ui)) {
     ui.vertical(|ui| {
-        ui.label(RichText::new(label).size(10.5).color(pal::TEXT_DIM));
+        ui.label(RichText::new(label).size(10.5).color(pal::TEXT_DIM()));
         ui.add_space(2.0);
         body(ui);
     });
