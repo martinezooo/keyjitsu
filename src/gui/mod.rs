@@ -1631,6 +1631,11 @@ impl App {
             env!("CARGO_PKG_VERSION"),
             self.connection_title()
         );
+        // Press on empty chrome (nothing claimed the click) drags the window,
+        // so it moves from anywhere, not only the title bar.
+        if ctx.input(|i| i.pointer.primary_pressed()) && !ctx.is_using_pointer() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
         if window_title != self.window_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(window_title.clone()));
             self.window_title = window_title;
