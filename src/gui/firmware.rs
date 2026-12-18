@@ -686,7 +686,7 @@ impl App {
             if !self.setup_busy {
                 ui.label("Required for permanent layout changes.");
                 if !cfg!(target_os = "windows") && crate::managed_qmk::supported() {
-                    ui.weak("First setup: ~250–300 MB download · ~1.5 GB on disk.");
+                    ui.weak(onboarding::QMK_SETUP_SIZE);
                 }
             }
             self.ui_managed_setup(ui, "Set up build environment");

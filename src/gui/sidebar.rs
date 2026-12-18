@@ -115,8 +115,9 @@ impl App {
         };
         let mut switch: Option<Option<String>> = None;
         egui::ComboBox::from_id_salt("layout_profile_sel")
-            .width(145.0)
-            .selected_text(RichText::new(format!("Layout · {active_label}")).size(11.5))
+            .width(154.0)
+            .truncate()
+            .selected_text(RichText::new(format!("Layout · {active_label}")).size(13.0))
             .show_ui(ui, |ui| {
                 if ui
                     .selectable_label(active.is_none(), "current device")
@@ -257,7 +258,12 @@ impl App {
                     } else {
                         name.clone()
                     };
-                    if sub_item(ui, self.view_layer == n, n == active, &label) {
+                    if sub_item(
+                        ui,
+                        self.view_layer == n,
+                        self.connected.is_some() && n == active,
+                        &label,
+                    ) {
                         self.view_layer = n;
                         self.follow = false;
                     }
@@ -399,7 +405,12 @@ impl App {
                 }
                 for (n, name) in names.iter().enumerate() {
                     let n = n as u8;
-                    if sub_item(ui, self.heat_layer == Some(n), n == active, name) {
+                    if sub_item(
+                        ui,
+                        self.heat_layer == Some(n),
+                        self.connected.is_some() && n == active,
+                        name,
+                    ) {
                         self.heat_layer = Some(n);
                     }
                 }
@@ -417,7 +428,7 @@ impl App {
                     if sub_item(
                         ui,
                         !self.minimap_edit_global && self.peek_layer == n,
-                        n == active,
+                        self.connected.is_some() && n == active,
                         name,
                     ) {
                         self.minimap_edit_global = false;

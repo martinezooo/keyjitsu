@@ -42,29 +42,29 @@ impl App {
         let active = self.active_layer;
         let oryx = self.oryx_layer_count();
 
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new("LAYOUT EDITOR")
+        let connected = self.connected.is_some();
+        let show_active = connected && view == active && self.layout.is_some();
+        let activity = if !connected {
+            "offline preview"
+        } else if show_active {
+            "active on keyboard"
+        } else {
+            "previewing"
+        };
+        let header = |ui: &mut egui::Ui| {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(names.get(view as usize).map_or("Layout", String::as_str))
                         .strong()
-                        .size(10.5)
-                        .color(pal::TEXT_DIM),
-                );
-                ui.label(
-                    RichText::new(names.get(view as usize).cloned().unwrap_or_default())
-                        .strong()
-                        .size(21.0)
-                        .color(pal::TEXT),
-                );
+                        .size(24.0),
+                )
+                .truncate(),
+            );
+            if layer_count > 0 {
                 let source = if view >= oryx {
                     "Keyjitsu layer"
                 } else {
                     "Oryx layer"
-                };
-                let activity = if view == active {
-                    "active on keyboard"
-                } else {
-                    "previewing"
                 };
                 ui.label(
                     RichText::new(format!(
@@ -72,19 +72,30 @@ impl App {
                         view + 1,
                         layer_count
                     ))
-                    .size(11.5)
-                    .color(if view == active {
+                    .size(13.0)
+                    .color(if show_active {
                         pal::CYAN
                     } else {
                         pal::TEXT_MUTED
                     }),
                 );
+            }
+        };
+        if ui.available_width() < 595.0 {
+            header(ui);
+            ui.horizontal(|ui| self.layout_profile_controls(ui));
+        } else {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width() - 315.0);
+                    header(ui);
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.layout_profile_controls(ui);
+                });
             });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.layout_profile_controls(ui);
-            });
-        });
-        ui.add_space(8.0);
+        }
+        ui.add_space(6.0);
 
         let mut select_layer = None;
         let mut begin_rename = false;
@@ -96,20 +107,14 @@ impl App {
             .inner_margin(egui::Margin::symmetric(10, 7))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new("LAYERS")
-                            .strong()
-                            .size(10.0)
-                            .color(pal::TEXT_DIM),
-                    );
                     for (n, name) in names.iter().enumerate() {
                         let n = n as u8;
-                        let label = if n == active {
+                        let label = if connected && n == active {
                             format!("● {name}")
                         } else {
                             name.clone()
                         };
-                        let button = egui::Button::new(RichText::new(label).size(11.5).color(
+                        let button = egui::Button::new(RichText::new(label).size(13.0).color(
                             if n == view {
                                 Color32::WHITE
                             } else {
@@ -119,7 +124,11 @@ impl App {
                         .fill(if n == view { pal::VIOLET } else { pal::INPUT })
                         .stroke(egui::Stroke::new(
                             1.0_f32,
-                            if n == active { pal::CYAN } else { pal::BORDER },
+                            if connected && n == active {
+                                pal::CYAN
+                            } else {
+                                pal::BORDER
+                            },
                         ));
                         if ui.add(button).clicked() {
                             select_layer = Some(n);
@@ -164,32 +173,41 @@ impl App {
                         }
                     });
 
-                    ui.separator();
-                    let mut follow = self.follow;
-                    if toggle(ui, &mut follow)
-                        .on_hover_text("Keep this view on the layer active on the keyboard")
-                        .changed()
-                    {
-                        self.follow = follow;
-                        if follow {
-                            self.view_layer = active;
-                        }
+                    // Wrap both switches as one unit so a label never lands on a new line by itself.
+                    if ui.available_size_before_wrap().x >= 220.0 {
+                        ui.separator();
                     }
-                    ui.label(RichText::new("Follow").size(11.0).color(pal::TEXT_MUTED));
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(202.0, 30.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            let mut follow = self.follow;
+                            if toggle(ui, &mut follow)
+                                .on_hover_text("Keep this view on the layer active on the keyboard")
+                                .changed()
+                            {
+                                self.follow = follow;
+                                if follow {
+                                    self.view_layer = active;
+                                }
+                            }
+                            ui.label(RichText::new("Follow").size(12.5).color(pal::TEXT_MUTED));
 
-                    let mut glow = self.sync_glow;
-                    if toggle(ui, &mut glow)
-                        .on_hover_text("Mirror preview colors on the physical keyboard")
-                        .changed()
-                    {
-                        self.sync_glow = glow;
-                        if glow {
-                            self.needs_push = true;
-                        } else {
-                            let _ = self.cmd_tx.send(KbCmd::RgbRelease);
-                        }
-                    }
-                    ui.label(RichText::new("Live glow").size(11.0).color(pal::TEXT_MUTED));
+                            let mut glow = self.sync_glow;
+                            if toggle(ui, &mut glow)
+                                .on_hover_text("Mirror preview colors on the physical keyboard")
+                                .changed()
+                            {
+                                self.sync_glow = glow;
+                                if glow {
+                                    self.needs_push = true;
+                                } else {
+                                    let _ = self.cmd_tx.send(KbCmd::RgbRelease);
+                                }
+                            }
+                            ui.label(RichText::new("Live glow").size(12.5).color(pal::TEXT_MUTED));
+                        },
+                    );
                 });
             });
 
@@ -308,6 +326,7 @@ impl App {
     }
 
     pub(super) fn ui_live(&mut self, ui: &mut egui::Ui, avail_h: f32) {
+        ui.add_space(16.0);
         self.ui_layout_header(ui);
         ui.add_space(10.0);
         // No layout at all (first run, nothing cached): a friendly hint beats a
@@ -395,12 +414,9 @@ impl App {
             });
             return;
         }
-        // Fit the board to BOTH dimensions: the canvas shrinks (down to the
-        // widget's 34px/unit legibility floor) so keyboard + inspector share
-        // the window without scrolling; `avail_h` is measured by the caller
-        // before any scroll wrapper, so it's the true remaining height.
+        // Adapt the canvas to the space left by the inspector and toolbar.
         let (cols, rows) = self.board_units();
-        let chrome = 88.0; // edit bar + canvas margins/shadow
+        let chrome = 160.0; // header and layer controls
         let (board_w, board_h) = live_board_size(ui.available_width(), avail_h, cols, rows);
         // Keep the board visually centered when there is spare room, but cap
         // the spacer so large windows do not turn the Live page into empty
@@ -449,7 +465,7 @@ impl App {
                 .horizontal(|ui| {
                     ui.add_space(pad);
                     frame.show(ui, |ui| {
-                        ui.set_width(board_w - 28.0);
+                        ui.set_width(board_w - 30.0);
                         draw_keyboard(
                             ui,
                             self.geometry(),
@@ -507,13 +523,17 @@ impl App {
     pub(super) fn ui_key_panel(&mut self, ui: &mut egui::Ui) {
         let view = self.view_layer;
         let Some(i) = self.selected_key else {
-            ui.add_space(4.0);
-            if self.connected.is_some() {
-                ui.weak("Press or select a key.");
-            } else {
-                ui.weak("Select a key.");
-            }
-            ui.add_space(4.0);
+            ui.add_space(16.0);
+            ui.label(
+                RichText::new(if self.connected.is_some() {
+                    "Press or select a key"
+                } else {
+                    "Select a key on the layout"
+                })
+                .size(16.0)
+                .strong(),
+            );
+            ui.weak("Inspect tap and hold actions, shortcuts and lighting for the selected key.");
             return;
         };
         // Hydrate the slot editor whenever the inspected key/layer changes

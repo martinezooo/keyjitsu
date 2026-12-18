@@ -185,7 +185,7 @@ impl PressEffect {
     pub fn uses_color(self) -> bool {
         !matches!(self, PressEffect::None | PressEffect::BoardRainbow)
     }
-    fn duration(self) -> f32 {
+    pub(super) fn duration(self) -> f32 {
         match self {
             PressEffect::Ripple => 0.65,
             PressEffect::Column | PressEffect::Row | PressEffect::BoardRainbow => 0.5,

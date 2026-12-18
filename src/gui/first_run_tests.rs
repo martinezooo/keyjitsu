@@ -150,8 +150,15 @@ fn first_run_skip_is_persistent() {
     assert!(find_text(&output, ui.screen, "Firmware tools (optional)").is_none());
     let skip = find_text(&output, ui.screen, "Continue with limited functionality")
         .expect("skip must be visible at minimum window size");
-    ui.click(skip);
+    let editor = ui.click(skip);
     assert!(!ui.app.show_welcome);
+    let labels = visible_text(&editor, ui.screen);
+    assert!(labels.iter().any(|(s, _)| s.contains("offline preview")));
+    assert!(!labels.iter().any(|(s, _)| s.contains("active on keyboard")));
+    let key = find_text(&editor, ui.screen, "P").expect("right-hand keys must be visible");
+    let inspector = ui.click(key);
+    assert!(ui.app.selected_key.is_some());
+    assert!(find_text(&inspector, ui.screen, "Close").is_some());
     assert!(!ui.app.setup_busy);
     assert!(!config::load_checked().unwrap().first_run_pending);
     assert!(!home.join(".keyjitsu-qmk").exists());
@@ -159,6 +166,69 @@ fn first_run_skip_is_persistent() {
 
     verify_restart(false);
     println!("FIRST_RUN_SKIP_PASS");
+}
+
+#[test]
+#[ignore = "integration test; run explicitly in an empty disposable HOME"]
+fn offline_preview_is_local() {
+    disposable_home();
+    let mut ui = Harness::new(no_device());
+    ui.screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(980.0, 600.0));
+    ui.app.show_welcome = false;
+    ui.app.tab = Tab::Fx;
+    ui.app.fx_sel = FxSel::Press(PressEffect::Ripple);
+    let output = ui.settle();
+    let title = find_text(&output, ui.screen, "On-screen preview").expect("preview visible");
+    let hint = find_text(
+        &output,
+        ui.screen,
+        "Click a key to preview the effect here.",
+    )
+    .unwrap();
+    // Use a keycap in the preview, independent of the keyboard's position and scale.
+    let key = output
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            Shape::Rect(r)
+                if r.rect.center().y > title.y
+                    && r.rect.center().y < hint.y
+                    && r.rect.center().x > title.x
+                    && (r.rect.width() - r.rect.height()).abs() < 0.1
+                    && r.rect.width() > 10.0 =>
+            {
+                Some(r.rect.center())
+            }
+            _ => None,
+        })
+        .expect("visible key in preview");
+    let playing = ui.click(key);
+    assert!(find_text(&playing, ui.screen, "Playing on screen…").is_some());
+    assert!(ui.app.fx_test_run.is_none());
+    assert!(ui.app.connected.is_none());
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "integration test; run explicitly in an empty disposable HOME"]
+fn performance_chart_keeps_one_minute() {
+    disposable_home();
+    let mut ui = Harness::new(no_device());
+    ui.app.show_welcome = false;
+    ui.app.tab = Tab::Perf;
+    let now = Instant::now();
+    ui.app.perf_history.clear();
+    ui.app
+        .perf_history
+        .push_back((now - Duration::from_secs(61), 20.0));
+    ui.app
+        .perf_history
+        .push_back((now - Duration::from_secs(1), 5.0));
+    ui.app.perf_tick = now - Duration::from_secs(1);
+    let output = ui.settle();
+    assert_eq!(ui.app.perf_history.len(), 2);
+    assert_eq!(ui.app.perf_history.front().unwrap().1, 5.0);
+    assert!(find_text(&output, ui.screen, "Show CPU in sidebar").is_some());
 }
 
 #[test]
