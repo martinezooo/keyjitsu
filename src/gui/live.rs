@@ -756,23 +756,22 @@ impl App {
                                 sc.replace('\n', " → ")
                             ),
                         );
-                    } else {
+                    } else if self.assignment_editable(view, i) {
                         ui.label(
                             RichText::new(format!("Effective action · {preview}"))
                                 .size(11.5)
                                 .color(pal::TEXT_DIM),
                         );
                     }
-                    if (staged_dance || staged.is_some())
-                        && ui
-                            .small_button("Revert this key")
-                            .on_hover_text("Remove the pending firmware assignment for this key")
-                            .clicked()
-                    {
-                        self.key_edits.remove(&(view, i));
-                        self.key_dances.remove(&(view, i));
-                        self.save_staged();
-                        self.sync_editor_from_key(view, i);
+                    if (staged_dance || staged.is_some()) && self.assignments_available() {
+                        let label = if self.profile_replaces_oryx_action(view, i) {
+                            "Restore Oryx action"
+                        } else {
+                            "Revert this key"
+                        };
+                        if ui.small_button(label).clicked() {
+                            self.revert_key_assignment(view, i);
+                        }
                     }
                 });
             });
@@ -797,14 +796,23 @@ impl App {
         // Action cards are stacked for scanning and narrow-window resilience.
         // Each gesture owns its controls; key-level appearance stays with the
         // primary action instead of becoming another spreadsheet column.
-        let assignment_editable = self.assignment_editable(view, i);
-        if !assignment_editable {
+        if !self.assignments_available() {
+            ui.colored_label(pal::AMBER, "Key editing requires a known firmware state.");
+        } else if !self.assignment_editable(view, i) {
             ui.colored_label(
                 pal::AMBER,
-                "Read-only: this key uses unsupported Oryx behavior.",
+                "Keyjitsu can’t edit this Oryx action directly. Reset clears all actions for this key on this layer.",
             );
+            if ui
+                .button("Reset assignment")
+                .on_hover_text("Clear all actions for this key on this layer. Keep its lighting.")
+                .clicked()
+            {
+                self.reset_unsupported_assignment(view, i);
+            }
             ui.add_space(4.0);
         }
+        let assignment_editable = self.assignment_editable(view, i);
         let mut open_picker: Option<usize> = None;
         let mut clear_slot: Option<usize> = None;
         ui.label(
@@ -1319,7 +1327,9 @@ impl App {
     pub(super) fn describe_assignment(&self, key: &crate::oryx_api::OryxKey) -> String {
         let mut parts: Vec<String> = Vec::new();
         if let Some(tap) = &key.tap {
-            if let Some(n) = tap.layer {
+            if let Some(kind) = tap.fallback_kind() {
+                parts.push(kind.to_owned());
+            } else if let Some(n) = tap.layer {
                 let name = self.layer_name(n);
                 let what = match tap.code.as_deref() {
                     Some("TO") => format!("Switch to {name}"),
@@ -1449,10 +1459,7 @@ impl App {
     /// Re-stage after a slot change: plain keys become one keycode, keys with
     /// double-tap / tap+hold become a generated tap dance.
     pub(super) fn stage_slots(&mut self, layer: u8, key: usize) {
-        if !self.assignment_editable(layer, key)
-            && !self.key_edits.contains_key(&(layer, key))
-            && !self.key_dances.contains_key(&(layer, key))
-        {
+        if !self.assignment_editable(layer, key) {
             return;
         }
 

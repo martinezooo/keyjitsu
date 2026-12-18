@@ -399,16 +399,63 @@ impl App {
         Some(out)
     }
 
-    pub(super) fn assignment_editable(&self, layer: u8, key: usize) -> bool {
-        if matches!(
+    pub(super) fn assignments_available(&self) -> bool {
+        !matches!(
             self.device_state_kind(),
             DeviceStateKind::MissingFirmwareState | DeviceStateKind::UnknownDeviceIdentity
-        ) {
-            return false;
+        )
+    }
+
+    pub(super) fn assignment_editable(&self, layer: u8, key: usize) -> bool {
+        // Once explicitly replaced, the staged assignment is the editable one.
+        self.assignments_available()
+            && self
+                .editing_key(layer, key)
+                .is_none_or(|k| k.assignment_roundtrip_safe())
+    }
+
+    pub(super) fn reset_unsupported_assignment(&mut self, layer: u8, key: usize) {
+        if !self.assignments_available() || self.assignment_editable(layer, key) {
+            return;
         }
-        self.desired_base_key(layer, key)
-            .map(|key| key.assignment_roundtrip_safe())
-            .unwrap_or(true)
+        // Replace the entire binding. Partial conversion could silently retain
+        // a tap/hold from the Oryx action while losing its macro or RGB data.
+        self.key_edits.insert((layer, key), "KC_NO".into());
+        self.edit_slots = [None, None, None, None];
+        self.slot_added = [false; 4];
+        self.picker_open = false;
+        self.save_staged();
+    }
+
+    pub(super) fn profile_replaces_oryx_action(&self, layer: u8, key: usize) -> bool {
+        self.active_profile.is_some()
+            && self
+                .profile_state
+                .as_ref()
+                .is_some_and(|p| self.profile_matches_layout(p))
+            && self
+                .layer_def(layer)
+                .and_then(|l| l.keys.get(key))
+                .is_some_and(|k| !k.assignment_roundtrip_safe())
+    }
+
+    pub(super) fn revert_key_assignment(&mut self, layer: u8, key: usize) {
+        self.key_edits.remove(&(layer, key));
+        self.key_dances.remove(&(layer, key));
+        // Active profiles autosave replacements. Restoring an Oryx action
+        // means removing the profile override as well.
+        if self.profile_replaces_oryx_action(layer, key) {
+            if let Some(profile) = &mut self.profile_state {
+                profile
+                    .edits
+                    .retain(|e| (e.layer, e.key as usize) != (layer, key));
+                profile
+                    .dances
+                    .retain(|d| (d.layer, d.key as usize) != (layer, key));
+            }
+        }
+        self.save_staged();
+        self.sync_editor_from_key(layer, key);
     }
 
     /// Physical positions participating in configured Oryx combos on this
