@@ -1,7 +1,5 @@
 //! Enumerating monitors (for the layer-peek's monitor picker) via CoreGraphics.
 
-#![cfg(target_os = "macos")]
-
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct CGPoint {

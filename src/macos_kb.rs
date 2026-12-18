@@ -14,8 +14,6 @@
 //!      previous run left it behind, and
 //!   2. [`force_restore_if_active`] lets a signal handler restore on SIGTERM/INT.
 
-#![cfg(target_os = "macos")]
-
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -4,8 +4,6 @@
 //! bridged into the egui update loop with tiny atomic flags, so AppKit never
 //! mutates `App` state directly.
 
-#![cfg(target_os = "macos")]
-
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
@@ -92,12 +90,12 @@ unsafe fn install_dock_reopen() {
         return;
     }
     let class: *const AnyClass = (*delegate).class();
-    let imp: extern "C" fn(&AnyObject, Sel, *mut AnyObject, Bool) -> Bool = reopen_action;
+    type ReopenAction = extern "C" fn(&AnyObject, Sel, *mut AnyObject, Bool) -> Bool;
     // No-op if the delegate ever gains its own implementation.
     objc2::ffi::class_addMethod(
         class.cast_mut(),
         sel!(applicationShouldHandleReopen:hasVisibleWindows:),
-        std::mem::transmute::<_, objc2::runtime::Imp>(imp),
+        std::mem::transmute::<ReopenAction, objc2::runtime::Imp>(reopen_action),
         c"B@:@B".as_ptr(),
     );
 }

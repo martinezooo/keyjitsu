@@ -17,8 +17,6 @@
 //! that on modern macOS. Only ever requested when the user clicks "Test the
 //! guard" - never on startup - and the tap is read-only and torn down right
 //! after the test, so it can't itself interfere with typing.
-#![cfg(target_os = "macos")]
-
 use core::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
