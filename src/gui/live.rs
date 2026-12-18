@@ -6,6 +6,168 @@
 
 use super::*;
 
+fn key_hex([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+fn parse_key_hex(text: &str) -> Option<[u8; 3]> {
+    let digits = text.strip_prefix('#').unwrap_or(text);
+    if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let [_, r, g, b] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
+    Some([r, g, b])
+}
+
+fn parse_key_color(text: &str) -> Option<[u8; 3]> {
+    let text = text.trim();
+    if !text.contains(',') {
+        return parse_key_hex(text);
+    }
+
+    // egui's picker copies either sRGB bytes or linear RGB decimals.
+    let linear = text.contains('.');
+    let mut parts = text.split(',').map(str::trim);
+    let mut rgb = [0; 3];
+    for out in &mut rgb {
+        let channel = parts.next()?;
+        *out = if linear {
+            let value = channel.parse::<f32>().ok()?;
+            if !(0.0..=1.0).contains(&value) {
+                return None;
+            }
+            egui::ecolor::gamma_u8_from_linear_f32(value)
+        } else {
+            channel.parse().ok()?
+        };
+    }
+    parts.next().is_none().then_some(rgb)
+}
+
+fn key_color_picker(ui: &mut egui::Ui, id: egui::Id, rgb: &mut [u8; 3]) -> bool {
+    use egui::color_picker::{color_picker_color32, Alpha};
+
+    let mut color = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+    let swatch = ui
+        .add(
+            egui::Button::new("")
+                .fill(color)
+                .min_size(ui.spacing().interact_size),
+        )
+        .on_hover_text(key_hex(*rgb));
+    let mut changed = false;
+    egui::Popup::menu(&swatch)
+        .id(id.with("picker"))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.spacing_mut().slider_width = 275.0;
+            if color_picker_color32(ui, &mut color, Alpha::Opaque) {
+                *rgb = [color.r(), color.g(), color.b()];
+                changed = true;
+            }
+            ui.horizontal(|ui| {
+                ui.label("Hex");
+                let field = id.with("hex");
+                let mut text = ui
+                    .data_mut(|data| data.remove_temp::<String>(field))
+                    .filter(|_| !changed && ui.memory(|m| m.has_focus(field)))
+                    .unwrap_or_else(|| key_hex(*rgb));
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut text)
+                        .id(field)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(82.0),
+                );
+                if edit.changed() {
+                    if let Some(value) = parse_key_hex(text.trim()) {
+                        *rgb = value;
+                        changed = true;
+                    }
+                }
+                if edit.has_focus() {
+                    ui.data_mut(|data| data.insert_temp(field, text));
+                }
+                if ui.small_button("Copy hex").clicked() {
+                    ui.ctx().copy_text(key_hex(*rgb));
+                }
+            });
+        });
+    changed
+}
+
+fn key_color_edit(ui: &mut egui::Ui, target: impl std::hash::Hash, rgb: &mut [u8; 3]) -> bool {
+    let id = ui.make_persistent_id(("key_color", target));
+    let frame = ui.ctx().cumulative_frame_nr();
+    let mut changed = false;
+    // Native eframe queues RequestPaste after rendering, reads the clipboard
+    // after the next render, then delivers the event in the following frame.
+    if let Some(deadline) = ui.data(|data| data.get_temp::<u64>(id)) {
+        let paste = ui.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::Paste(text) => Some(parse_key_color(text)),
+                _ => None,
+            })
+        });
+        if paste.is_none() && frame < deadline {
+            ui.ctx().request_repaint();
+        } else {
+            ui.data_mut(|data| data.remove::<u64>(id));
+            if frame <= deadline {
+                if let Some(Some(color)) = paste {
+                    *rgb = color;
+                    changed = true;
+                } else {
+                    ui.data_mut(|data| data.insert_temp(id, Instant::now()));
+                }
+            }
+        }
+    }
+    changed |= key_color_picker(ui, id, rgb);
+    if ui.small_button("Copy").clicked() {
+        let [r, g, b] = *rgb;
+        ui.ctx().copy_text(format!("{r}, {g}, {b}"));
+    }
+    if ui
+        .small_button("Paste")
+        .on_hover_text("Paste RGB or #RRGGBB")
+        .clicked()
+    {
+        ui.data_mut(|data| data.insert_temp(id, frame + 2));
+        ui.ctx()
+            .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+    }
+    if changed {
+        ui.data_mut(|data| data.remove::<Instant>(id));
+    } else if ui
+        .data(|data| data.get_temp::<Instant>(id))
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(3))
+    {
+        ui.colored_label(pal::AMBER, "Expected RGB or #RRGGBB");
+    }
+    changed
+}
+
+fn indicator_color_edit(
+    ui: &mut egui::Ui,
+    target: impl std::hash::Hash,
+    label: &str,
+    normal: &mut bool,
+    rgb: &mut [u8; 3],
+) {
+    ui.horizontal(|ui| {
+        ui.add_sized([28.0, 18.0], egui::Label::new(label));
+        ui.selectable_value(normal, true, "Normal")
+            .on_hover_text("Use this key’s lighting from the current layout");
+        ui.selectable_value(normal, false, "Colour");
+    });
+    if !*normal {
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(32.0);
+            key_color_edit(ui, target, rgb);
+        });
+    }
+}
+
 impl App {
     /// Compact connection/device text for the native window title.
     pub(super) fn connection_title(&self) -> String {
@@ -519,6 +681,95 @@ impl App {
         }
     }
 
+    fn ui_key_glow(&mut self, ui: &mut egui::Ui, layer: u8, key: usize) {
+        use GlowIndicator::{CapsLock, CapsWord};
+        let stored = self.glow_work.get(&(layer, key)).copied();
+        let original = stored.unwrap_or_else(|| self.edit_color.into());
+        let mut glow = original;
+        let toggles_word = self.edit_slots[0]
+            .as_deref()
+            .is_some_and(keycodes::is_caps_word);
+        let mut indicator = original.indicator;
+        let mut reset = false;
+        let on = match indicator {
+            Some(CapsLock(c) | CapsWord(c)) => c,
+            None if self.edit_color == [255, 96, 0] => [0, 190, 255],
+            None => [255, 96, 0],
+        };
+        ui.horizontal(|ui| {
+            ui.label("Indicator");
+            egui::ComboBox::from_id_salt(("indicator", layer, key))
+                .selected_text(match indicator {
+                    None => "None",
+                    Some(CapsLock(_)) => "Caps Lock",
+                    Some(CapsWord(_)) => "Caps Word",
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut indicator, None, "None");
+                    ui.selectable_value(&mut indicator, Some(CapsLock(on)), "Caps Lock");
+                    ui.selectable_value(&mut indicator, Some(CapsWord(on)), "Caps Word");
+                });
+            reset = ui
+                .small_button("↺")
+                .on_hover_text("Reset glow and indicator to the layout lighting")
+                .clicked();
+        });
+
+        let mut changed = false;
+        if let Some(CapsLock(color) | CapsWord(color)) = &mut indicator {
+            if stored.is_none() {
+                glow.normal_off = true;
+            }
+            indicator_color_edit(
+                ui,
+                (layer, key, "glow"),
+                "Off",
+                &mut glow.normal_off,
+                &mut glow.rgb,
+            );
+            indicator_color_edit(
+                ui,
+                (layer, key, "indicator"),
+                "On",
+                &mut glow.normal_on,
+                color,
+            );
+            if matches!(indicator, Some(CapsWord(_))) {
+                ui.weak("After flashing, turn off Live glow to see Caps Word on the keyboard.");
+            } else if toggles_word {
+                ui.weak("This key toggles Caps Word. Select Caps Word to follow that state.");
+            } else if cfg!(target_os = "macos") {
+                ui.weak(if self.caps_lock_on {
+                    "Caps Lock is on"
+                } else {
+                    "Caps Lock is off"
+                });
+            } else {
+                ui.weak("Turn off Live glow after flashing to see the indicator.");
+            }
+        } else {
+            // Disabling an indicator retains a custom Off colour, if any.
+            reset |= glow.normal_off;
+            glow.normal_on = false;
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Glow");
+                changed = key_color_edit(ui, (layer, key, "glow"), &mut glow.rgb);
+            });
+            if toggles_word {
+                ui.weak("This key toggles Caps Word. Choose Caps Word to show when it’s active.");
+            }
+        }
+
+        glow.indicator = indicator;
+        if reset {
+            self.clear_glow(layer, key);
+            self.edit_color = self.current_key_srgb(layer, key);
+        } else if changed || glow != original {
+            self.edit_color = glow.rgb;
+            self.set_glow(layer, key, glow);
+        }
+    }
+
     /// Bottom panel: configure whichever key is selected (pressed or clicked).
     pub(super) fn ui_key_panel(&mut self, ui: &mut egui::Ui) {
         let view = self.view_layer;
@@ -615,23 +866,22 @@ impl App {
                                 sc.replace('\n', " → ")
                             ),
                         );
-                    } else {
+                    } else if self.assignment_editable(view, i) {
                         ui.label(
                             RichText::new(format!("Effective action · {preview}"))
                                 .size(11.5)
                                 .color(pal::TEXT_DIM),
                         );
                     }
-                    if (staged_dance || staged.is_some())
-                        && ui
-                            .small_button("Revert this key")
-                            .on_hover_text("Remove the pending firmware assignment for this key")
-                            .clicked()
-                    {
-                        self.key_edits.remove(&(view, i));
-                        self.key_dances.remove(&(view, i));
-                        self.save_staged();
-                        self.sync_editor_from_key(view, i);
+                    if (staged_dance || staged.is_some()) && self.assignments_available() {
+                        let label = if self.profile_replaces_oryx_action(view, i) {
+                            "Restore Oryx action"
+                        } else {
+                            "Revert this key"
+                        };
+                        if ui.small_button(label).clicked() {
+                            self.revert_key_assignment(view, i);
+                        }
                     }
                 });
             });
@@ -656,15 +906,24 @@ impl App {
         // Action cards are stacked for scanning and narrow-window resilience.
         // Each gesture owns its controls; key-level appearance stays with the
         // primary action instead of becoming another spreadsheet column.
-        let assignment_editable = self.assignment_editable(view, i);
-        if !assignment_editable {
+        if !self.assignments_available() {
+            ui.colored_label(pal::AMBER, "Key editing requires a known firmware state.");
+        } else if !self.assignment_editable(view, i) {
             ui.colored_label(
                 pal::AMBER,
-                "Read-only: this key uses unsupported Oryx behavior.",
+                "Keyjitsu can’t edit this Oryx action directly. Reset clears all actions for this key on this layer.",
             );
+            if ui
+                .button("Reset assignment")
+                .on_hover_text("Clear all actions for this key on this layer. Keep its lighting.")
+                .clicked()
+            {
+                self.reset_unsupported_assignment(view, i);
+            }
             ui.add_space(4.0);
         }
-        let mut open_picker: Option<usize> = None;
+        let assignment_editable = self.assignment_editable(view, i);
+        let mut open_picker = None;
         let mut clear_slot: Option<usize> = None;
         ui.label(
             RichText::new("ACTIONS")
@@ -731,9 +990,7 @@ impl App {
                                     })
                                     .clicked()
                                 {
-                                    open_picker = Some(slot);
-                                    self.picker_step_index = None;
-                                    self.picker_append = false;
+                                    open_picker = Some((slot, PickerTarget::Empty));
                                 }
                             } else {
                                 for (step_i, s) in steps.iter().enumerate() {
@@ -759,9 +1016,7 @@ impl App {
                                         })
                                         .clicked()
                                     {
-                                        open_picker = Some(slot);
-                                        self.picker_step_index = Some(step_i);
-                                        self.picker_append = false;
+                                        open_picker = Some((slot, PickerTarget::Step(step_i)));
                                     }
                                     if steps.len() > 1
                                         && ui
@@ -783,9 +1038,7 @@ impl App {
                                 )
                                 .clicked()
                             {
-                                open_picker = Some(slot);
-                                self.picker_step_index = None;
-                                self.picker_append = true;
+                                open_picker = Some((slot, PickerTarget::Append));
                             }
                         });
                         if let Some(step_i) = remove_step {
@@ -810,21 +1063,7 @@ impl App {
                                     .color(pal::TEXT_DIM),
                             );
                             ui.add_space(3.0);
-                            // Glow color (key-level).
-                            ui.horizontal(|ui| {
-                                ui.label("Glow");
-                                if ui.color_edit_button_srgb(&mut self.edit_color).changed() {
-                                    self.set_glow(view, i, self.edit_color);
-                                }
-                                if ui
-                                    .small_button("↺")
-                                    .on_hover_text("reset to layout color")
-                                    .clicked()
-                                {
-                                    self.clear_glow(view, i);
-                                    self.edit_color = self.current_key_srgb(view, i);
-                                }
-                            });
+                            self.ui_key_glow(ui, view, i);
                             // On-press effect (key-level): built-ins + ★ sequences.
                             ui.vertical(|ui| {
                                 ui.label(RichText::new("On press").size(10.0).color(pal::TEXT_DIM));
@@ -905,7 +1144,10 @@ impl App {
                                             }
                                         });
                                     if fx.3.is_none() && fx.1.uses_color() {
-                                        changed |= ui.color_edit_button_srgb(&mut fx.2).changed();
+                                        ui.horizontal_wrapped(|ui| {
+                                            changed |=
+                                                key_color_edit(ui, (view, i, "press"), &mut fx.2);
+                                        });
                                     }
                                 }
                                 if changed {
@@ -965,7 +1207,7 @@ impl App {
                         for sl in missing {
                             if ui.button(SLOT_LABELS[sl]).clicked() {
                                 self.slot_added[sl] = true;
-                                open_picker = Some(sl);
+                                open_picker = Some((sl, PickerTarget::Empty));
                                 ui.close();
                             }
                         }
@@ -993,15 +1235,8 @@ impl App {
             self.slot_added[slot] = false;
             self.stage_slots(view, i);
         }
-        if let Some(slot) = open_picker {
-            self.picker_slot = slot;
-            self.picker_open = true;
-            self.picker_search.clear();
-            self.picker_combo_mods = [false; 4];
-            self.picker_combo_base = None;
-            self.picker_combo_search.clear();
-            self.picker_step_index = None;
-            self.picker_append = false;
+        if let Some((slot, target)) = open_picker {
+            self.open_assignment_picker(slot, target);
         }
         for w in warns {
             ui.colored_label(pal::AMBER, RichText::new(w).size(11.0));
@@ -1175,7 +1410,9 @@ impl App {
     pub(super) fn describe_assignment(&self, key: &crate::oryx_api::OryxKey) -> String {
         let mut parts: Vec<String> = Vec::new();
         if let Some(tap) = &key.tap {
-            if let Some(n) = tap.layer {
+            if let Some(kind) = tap.fallback_kind() {
+                parts.push(kind.to_owned());
+            } else if let Some(n) = tap.layer {
                 let name = self.layer_name(n);
                 let what = match tap.code.as_deref() {
                     Some("TO") => format!("Switch to {name}"),
@@ -1267,6 +1504,15 @@ impl App {
         legend::keycode_label(code)
     }
 
+    // QMK's mod-tap and layer-tap encodings only have eight bits for the tap
+    // key. Caps Word is a 16-bit firmware action, so use a dance for this pair.
+    fn caps_word_dual_role(&self) -> bool {
+        let [Some(tap), Some(hold), ..] = &self.edit_slots else {
+            return false;
+        };
+        keycodes::is_caps_word(tap) || keycodes::is_caps_word(hold)
+    }
+
     /// Compose the buildable QMK keycode from the slot rows + any warnings
     /// about parts the local build can't express yet.
     pub(super) fn compose_slots(&self) -> (String, Vec<String>) {
@@ -1283,6 +1529,12 @@ impl App {
         let tap = self.edit_slots[0]
             .clone()
             .unwrap_or_else(|| "KC_NO".to_string());
+        if self.caps_word_dual_role() {
+            if self.is_custom_layer(self.view_layer) {
+                warns.push("Caps Word with a separate Hold action requires tap dance. Custom layers only use Tap.".into());
+            }
+            return (tap, warns);
+        }
         let code = match self.edit_slots[1].as_deref() {
             None => tap.clone(),
             Some(h) => match hold_wrap(h, &tap) {
@@ -1305,10 +1557,7 @@ impl App {
     /// Re-stage after a slot change: plain keys become one keycode, keys with
     /// double-tap / tap+hold become a generated tap dance.
     pub(super) fn stage_slots(&mut self, layer: u8, key: usize) {
-        if !self.assignment_editable(layer, key)
-            && !self.key_edits.contains_key(&(layer, key))
-            && !self.key_dances.contains_key(&(layer, key))
-        {
+        if !self.assignment_editable(layer, key) {
             return;
         }
 
@@ -1319,7 +1568,10 @@ impl App {
             self.set_custom_key(layer, key, &code);
             return;
         }
-        if self.edit_slots[2].is_some() || self.edit_slots[3].is_some() {
+        if self.edit_slots[2].is_some()
+            || self.edit_slots[3].is_some()
+            || self.caps_word_dual_role()
+        {
             self.key_dances
                 .insert((layer, key), self.edit_slots.clone());
             self.key_edits.remove(&(layer, key));
@@ -1333,6 +1585,62 @@ impl App {
             crate::key_action::canonicalize_qmk_code(&code),
         );
         self.save_staged();
+    }
+
+    fn open_assignment_picker(&mut self, slot: usize, target: PickerTarget) {
+        self.picker_slot = slot;
+        self.picker_target = target;
+        self.picker_open = true;
+        self.picker_search.clear();
+        self.picker_combo_mods = [false; 4];
+        self.picker_combo_base = None;
+        self.picker_combo_search.clear();
+        self.picker_selection = PickerSelection::default();
+
+        let PickerTarget::Step(index) = target else {
+            return;
+        };
+        let Some(code) = self.edit_slots[slot]
+            .as_deref()
+            .and_then(|steps| steps.split('\n').nth(index))
+        else {
+            return;
+        };
+        let code = code.trim();
+        let current = if let Some((category, key, layer)) = keycodes::find_binding(code) {
+            self.picker_cat = category;
+            if let Some(layer) = layer {
+                self.picker_layer_arg = layer;
+            }
+            key.code.replace("{n}", &self.picker_layer_arg.to_string())
+        } else if self
+            .custom_shortcuts
+            .iter()
+            .any(|c| crate::shortcuts::to_qmk_code(&c.keys).as_deref() == Some(code))
+            || crate::shortcuts::builtin().iter().any(|c| {
+                crate::shortcuts::to_qmk_code(&c.keys).as_deref() == Some(code)
+                    && !self
+                        .hidden_shortcuts
+                        .contains(&format!("{}|{}|{}", c.category, c.keys, c.desc))
+            })
+        {
+            self.picker_cat = keycodes::CATALOG.len();
+            code.to_owned()
+        } else if let Some((mods, base)) = crate::key_action::picker_combo(code) {
+            self.picker_cat = keycodes::CATALOG.len() + 1;
+            self.picker_combo_mods = mods;
+            self.picker_combo_base = Some((base.code, base.label));
+            self.picker_combo_search = base.code.into();
+            return;
+        } else {
+            // The custom code field is the only entry for an uncatalogued action.
+            self.picker_search = code.to_owned();
+            code.to_owned()
+        };
+        self.picker_selection = PickerSelection {
+            current: Some(current),
+            reveal: true,
+        };
     }
 
     /// Floating Oryx-style keycode picker for the selected key.
@@ -1358,7 +1666,7 @@ impl App {
                     ui.label("search:");
                     ui.add(
                         egui::TextEdit::singleline(&mut self.picker_search)
-                            .hint_text("filter all keycodes…")
+                            .hint_text("Search keys or shortcuts…")
                             .desired_width(220.0),
                     );
                     if !self.picker_search.is_empty() && ui.button("clear").clicked() {
@@ -1413,8 +1721,9 @@ impl App {
                                         for cat in keycodes::CATALOG.iter().filter(|c| !c.templated)
                                         {
                                             for k in cat.keys {
-                                                if (k.label.to_lowercase().contains(&q)
-                                                    || k.code.to_lowercase().contains(&q))
+                                                // Caps Word is a firmware action, not a base HID key.
+                                                if !keycodes::is_caps_word(k.code)
+                                                    && k.matches_query(&q)
                                                     && ui
                                                         .selectable_label(
                                                             self.picker_combo_base.map(|(c, _)| c)
@@ -1469,7 +1778,13 @@ impl App {
                             if !self.custom_shortcuts.is_empty() {
                                 ui.label(RichText::new("Your shortcuts").weak().size(11.0));
                                 for c in &self.custom_shortcuts {
-                                    shortcut_pick_row(ui, &c.keys, &c.desc, &mut pick);
+                                    shortcut_pick_row(
+                                        ui,
+                                        &c.keys,
+                                        &c.desc,
+                                        &mut self.picker_selection,
+                                        &mut pick,
+                                    );
                                 }
                                 ui.add_space(6.0);
                             }
@@ -1484,7 +1799,13 @@ impl App {
                                     ui.label(RichText::new(&d.category).weak().size(11.0));
                                     last_cat = &d.category;
                                 }
-                                shortcut_pick_row(ui, &d.keys, &d.desc, &mut pick);
+                                shortcut_pick_row(
+                                    ui,
+                                    &d.keys,
+                                    &d.desc,
+                                    &mut self.picker_selection,
+                                    &mut pick,
+                                );
                             }
                         });
                         // The library tab has no layer/keycode grid below
@@ -1528,7 +1849,15 @@ impl App {
                     let arg = self.picker_layer_arg;
                     let lname = self.layer_name(arg);
                     egui::ScrollArea::vertical().show(ui, |ui| {
-                        keycode_grid(ui, cat_keys, templated, arg, &lname, &mut pick);
+                        keycode_grid(
+                            ui,
+                            cat_keys,
+                            templated,
+                            arg,
+                            &lname,
+                            &mut self.picker_selection,
+                            &mut pick,
+                        );
                     });
                 } else {
                     // Flat search across every category.
@@ -1536,26 +1865,25 @@ impl App {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         let arg = self.picker_layer_arg;
                         for cat in keycodes::CATALOG {
-                            let hits: Vec<&keycodes::KeyDef> = cat
+                            let hits: Vec<_> = cat
                                 .keys
                                 .iter()
-                                .filter(|k| {
-                                    k.code.to_lowercase().contains(&query)
-                                        || k.label.to_lowercase().contains(&query)
-                                })
+                                .filter(|k| k.matches_query(&query))
+                                .copied()
                                 .collect();
                             if hits.is_empty() {
                                 continue;
                             }
                             ui.label(RichText::new(cat.name).weak().size(11.0));
-                            let refs: Vec<keycodes::KeyDef> = hits
-                                .iter()
-                                .map(|k| keycodes::KeyDef {
-                                    code: k.code,
-                                    label: k.label,
-                                })
-                                .collect();
-                            keycode_grid(ui, &refs, cat.templated, arg, &lname, &mut pick);
+                            keycode_grid(
+                                ui,
+                                &hits,
+                                cat.templated,
+                                arg,
+                                &lname,
+                                &mut self.picker_selection,
+                                &mut pick,
+                            );
                         }
 
                         // Shortcut library: the same search also matches your
@@ -1565,9 +1893,9 @@ impl App {
                         // modifier syntax. Custom entries first, then the
                         // built-ins (skipping ones you hid from the Cheatsheet).
                         let lib_matches = |c: &str, k: &str, d: &str| {
-                            k.to_lowercase().contains(&query)
-                                || d.to_lowercase().contains(&query)
-                                || c.to_lowercase().contains(&query)
+                            // "delete word" should also find "Delete previous word".
+                            let entry = format!("{c} {k} {d}").to_lowercase();
+                            query.split_whitespace().all(|term| entry.contains(term))
                         };
                         let mut lib_hits: Vec<(&str, &str, &str)> = Vec::new();
                         for c in &self.custom_shortcuts {
@@ -1592,7 +1920,13 @@ impl App {
                                     .size(11.0),
                             );
                             for (keys, desc, _cat) in lib_hits.iter().take(12) {
-                                shortcut_pick_row(ui, keys, desc, &mut pick);
+                                shortcut_pick_row(
+                                    ui,
+                                    keys,
+                                    desc,
+                                    &mut self.picker_selection,
+                                    &mut pick,
+                                );
                             }
                             if lib_hits.len() > 12 {
                                 ui.weak(format!(
@@ -1606,11 +1940,13 @@ impl App {
                         if !custom_code.is_empty() {
                             ui.add_space(8.0);
                             ui.separator();
-                            if ui
-                                .button(
-                                    RichText::new(format!("⚡ Use custom code: {custom_code}"))
-                                        .color(pal::VIOLET_HI),
-                                )
+                            let custom = egui::Button::new(
+                                RichText::new(format!("⚡ Use custom code: {custom_code}"))
+                                    .color(pal::VIOLET_HI),
+                            );
+                            if self
+                                .picker_selection
+                                .button(ui, custom, &custom_code)
                                 .clicked()
                             {
                                 pick = Some(custom_code);
@@ -1621,37 +1957,117 @@ impl App {
             });
 
         if let Some(code) = pick {
-            // The picked code lands in whichever slot row opened the picker;
-            // the buildable keycode is recomposed from all slots. A slot can
-            // hold more than one step ("KC_A\nKC_B", tapped in order): append
-            // a new one, replace one step in place, or (the common case)
-            // replace the whole slot.
             let slot = self.picker_slot.min(3);
-            if self.picker_append {
-                let existing = self.edit_slots[slot].clone().unwrap_or_default();
-                self.edit_slots[slot] = Some(if existing.is_empty() {
-                    code
-                } else {
-                    format!("{existing}\n{code}")
-                });
-            } else if let Some(step) = self.picker_step_index {
-                let mut steps: Vec<String> = self.edit_slots[slot]
-                    .as_deref()
-                    .unwrap_or_default()
-                    .split('\n')
-                    .map(str::to_string)
-                    .collect();
-                if step < steps.len() {
-                    steps[step] = code;
+            // Clicking the highlighted choice should not rewrite an Oryx alias
+            // or turn an unchanged action into a pending firmware edit.
+            if self.picker_selection.current.as_deref() != Some(&code) {
+                let binding = &mut self.edit_slots[slot];
+                match self.picker_target {
+                    PickerTarget::Empty => *binding = Some(code),
+                    PickerTarget::Append => {
+                        let steps = binding.get_or_insert_default();
+                        if !steps.is_empty() {
+                            steps.push('\n');
+                        }
+                        steps.push_str(&code);
+                    }
+                    PickerTarget::Step(index) => {
+                        if let Some(steps) = binding {
+                            let mut parts: Vec<_> = steps.split('\n').collect();
+                            if let Some(step) = parts.get_mut(index) {
+                                *step = &code;
+                                *steps = parts.join("\n");
+                            }
+                        }
+                    }
                 }
-                self.edit_slots[slot] = Some(steps.join("\n"));
-            } else {
-                self.edit_slots[slot] = Some(code);
+                self.slot_added[slot] = false;
+                self.stage_slots(view, key);
             }
-            self.slot_added[slot] = false;
-            self.stage_slots(view, key);
             open = false;
         }
         self.picker_open = open;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{egui, key_color_edit, key_hex, parse_key_color};
+
+    #[test]
+    fn color_paste_waits_for_native_delivery_and_only_applies_once() {
+        use egui::{Event, PointerButton, RawInput};
+        let ctx = egui::Context::default();
+        let mut rgb = [0; 3];
+        let mut frame = |events| {
+            let mut changed = false;
+            let output = ctx.run(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            changed |= key_color_edit(ui, "glow", &mut rgb);
+                        });
+                    });
+                },
+            );
+            (output, changed, rgb)
+        };
+        let out = frame(vec![]).0;
+        let pos = out
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Paste" => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap();
+        frame(vec![Event::PointerMoved(pos)]);
+        let button = |pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![button(true)]);
+        let out = frame(vec![button(false)]).0;
+        assert!(out.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&egui::ViewportCommand::RequestPaste));
+        assert!(!frame(vec![]).1);
+        let (_, changed, color) = frame(vec![Event::Paste("160, 90, 255".into())]);
+        assert!(changed);
+        assert_eq!(key_hex(color), "#A05AFF");
+        let (_, changed, color) = frame(vec![Event::Paste("#112233".into())]);
+        assert!(!changed);
+        assert_eq!(color, [160, 90, 255]);
+    }
+
+    #[test]
+    fn paste_accepts_both_picker_formats_and_hex() {
+        assert_eq!(parse_key_color(" 160, 90, 255\n"), Some([160, 90, 255]));
+        assert_eq!(parse_key_color("0.000, 0.500, 1.000"), Some([0, 188, 255]));
+        assert_eq!(parse_key_color("#a05Aff"), Some([160, 90, 255]));
+        assert_eq!(parse_key_color("A05AFF"), Some([160, 90, 255]));
+    }
+
+    #[test]
+    fn paste_rejects_invalid_colors() {
+        for text in [
+            "",
+            "hello",
+            "#xz0011",
+            "1,2",
+            "1,2,3,4",
+            "256,0,1",
+            "0.5,-0.1,0.0",
+        ] {
+            assert_eq!(parse_key_color(text), None, "{text}");
+        }
     }
 }

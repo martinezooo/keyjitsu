@@ -2,8 +2,6 @@
 //! when the frontmost macOS app changes, switch the keyboard to the layer
 //! mapped for it. No daemon; Ctrl+C restores the base layer and exits.
 
-#![cfg(target_os = "macos")]
-
 use std::process::Command as Proc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

@@ -201,7 +201,8 @@ pub fn keycode_label(code: &str) -> String {
         "TAB" => "Tab",
         "DELETE" | "DEL" => "⌦",
         "INSERT" | "INS" => "Ins",
-        "CAPS_LOCK" | "CAPS" => "Caps",
+        "CAPS_LOCK" | "CAPS" => "Caps Lock",
+        "CW_TOGG" | "QK_CAPS_WORD_TOGGLE" => "Caps Word",
         "GRAVE" | "GRV" => "`",
         "TILD" | "TILDE" => "~",
         "MINUS" | "MINS" => "-",
@@ -297,6 +298,14 @@ fn fallback_label(stripped: &str) -> String {
 
 /// Clip to `LABEL_WIDTH` terminal cells (chars are a good-enough proxy here).
 fn clip_to(s: &str, width: usize) -> String {
+    // Keep the two Caps actions distinct even on five-character keycaps.
+    if width < 9 {
+        match s {
+            "Caps Lock" => return "Caps".into(),
+            "Caps Word" => return "CWord".into(),
+            _ => {}
+        }
+    }
     s.chars().take(width).collect()
 }
 
@@ -323,6 +332,14 @@ mod tests {
         assert_eq!(keycode_label("KC_COMMA"), ",");
         assert_eq!(keycode_label("KC_LEFT_SHIFT"), "⇧");
         assert_eq!(keycode_label("KC_TRANSPARENT"), "▽");
+    }
+
+    #[test]
+    fn caps_labels_are_distinct_on_small_keycaps() {
+        assert_eq!(keycode_label("KC_CAPS"), "Caps Lock");
+        assert_eq!(keycode_label("CW_TOGG"), "Caps Word");
+        assert_eq!(clip("Caps Lock"), "Caps");
+        assert_eq!(clip("Caps Word"), "CWord");
     }
 
     #[test]

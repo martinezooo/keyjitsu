@@ -50,7 +50,8 @@ pub struct FirmwareDance {
 pub struct FirmwareGlow {
     pub layer: u8,
     pub key: u16,
-    pub rgb: [u8; 3],
+    #[serde(flatten)]
+    pub glow: config::KeyGlow,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -479,6 +480,37 @@ mod tests {
     }
 
     #[test]
+    fn glow_indicator_preserves_old_records_and_changes_firmware_identity() {
+        let legacy = r#"{"layer":0,"key":3,"rgb":[10,20,30]}"#;
+        let entry: FirmwareGlow = serde_json::from_str(legacy).unwrap();
+        assert_eq!(serde_json::to_string(&entry).unwrap(), legacy);
+        let mut state = FirmwareState::new(
+            "layout".into(),
+            "rev".into(),
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            vec![entry],
+        );
+        let original = state.state_id().unwrap();
+        state.glow[0].glow.indicator = Some(config::GlowIndicator::CapsLock([255, 0, 0]));
+        let lock = state.state_id().unwrap();
+        assert_ne!(original, lock);
+        assert_eq!(
+            serde_json::to_string(&state.glow[0]).unwrap(),
+            r#"{"layer":0,"key":3,"rgb":[10,20,30],"indicator":{"CapsLock":[255,0,0]}}"#
+        );
+        state.glow[0].glow.normal_on = true;
+        assert_ne!(state.state_id().unwrap(), lock);
+        state.glow[0].glow.normal_on = false;
+        state.glow[0].glow.indicator = Some(config::GlowIndicator::CapsWord([255, 0, 0]));
+        assert_ne!(state.state_id().unwrap(), lock);
+        let json = serde_json::to_string(&state).unwrap();
+        assert_eq!(serde_json::from_str::<FirmwareState>(&json).unwrap(), state);
+    }
+
+    #[test]
     fn state_id_is_order_independent_for_glow_entries() {
         let mk = |glow| {
             FirmwareState::new(
@@ -495,24 +527,24 @@ mod tests {
             FirmwareGlow {
                 layer: 1,
                 key: 9,
-                rgb: [1, 2, 3],
+                glow: [1, 2, 3].into(),
             },
             FirmwareGlow {
                 layer: 0,
                 key: 2,
-                rgb: [4, 5, 6],
+                glow: [4, 5, 6].into(),
             },
         ]);
         let b = mk(vec![
             FirmwareGlow {
                 layer: 0,
                 key: 2,
-                rgb: [4, 5, 6],
+                glow: [4, 5, 6].into(),
             },
             FirmwareGlow {
                 layer: 1,
                 key: 9,
-                rgb: [1, 2, 3],
+                glow: [1, 2, 3].into(),
             },
         ]);
         assert_eq!(a.state_id().unwrap(), b.state_id().unwrap());

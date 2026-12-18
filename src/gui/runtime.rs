@@ -492,6 +492,20 @@ impl App {
             }
         }
 
+        #[cfg(target_os = "macos")]
+        if self
+            .glow_work
+            .values()
+            .any(|g| matches!(g.indicator, Some(GlowIndicator::CapsLock(_))))
+        {
+            let on = crate::macos_kb::caps_lock_on();
+            if on != self.caps_lock_on {
+                self.caps_lock_on = on;
+                self.needs_push |= self.sync_glow;
+                self.push_anim_base();
+            }
+        }
+
         // Glow: re-push to the physical keyboard when something changed - but
         // not while an RGB animation owns the LEDs (they'd fight).
         let anim_active = self

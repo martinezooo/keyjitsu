@@ -126,6 +126,270 @@ fn no_device() -> Option<String> {
 }
 
 #[test]
+#[ignore = "editor integration; requires an empty disposable HOME"]
+fn picker_reveals_clicked_binding_and_preserves_other_steps() {
+    disposable_home();
+    config::update(|cfg| {
+        cfg.first_run_pending = false;
+        cfg.skip_update_check_on_start = true;
+    })
+    .unwrap();
+    let mut ui = Harness::new(no_device());
+    ui.app.selected_key = Some(1);
+    ui.app.view_layer = 0;
+    ui.settle();
+    ui.app.edit_slots = [Some("KC_A\nKC_CAPS_LOCK\nKC_Z".into()), None, None, None];
+    ui.app.picker_search = "old query".into();
+    let output = ui.settle();
+    let binding = find_text(&output, ui.screen, "Caps Lock").unwrap();
+    let output = ui.click(binding);
+    assert!(ui.app.picker_open);
+    assert!(ui.app.picker_search.is_empty());
+    assert_eq!(keycodes::CATALOG[ui.app.picker_cat].name, "Navigation");
+    assert_eq!(ui.app.picker_selection.current.as_deref(), Some("KC_CAPS"));
+    assert!(!ui.app.picker_selection.reveal);
+    assert!(ui.app.key_edits.is_empty());
+    let replacement = find_text(&output, ui.screen, "Caps Word").unwrap();
+    ui.click(replacement);
+    assert_eq!(ui.app.key_edits[&(0, 1)], "KC_A\nCW_TOGG\nKC_Z");
+
+    let output = ui.settle();
+    let append = find_text(&output, ui.screen, "+").unwrap();
+    ui.click(append);
+    assert!(matches!(ui.app.picker_target, PickerTarget::Append));
+    assert!(ui.app.picker_selection.current.is_none());
+    ui.app.picker_search = "KC_F13".into();
+    let output = ui.settle();
+    let extra = find_text(&output, ui.screen, "F13").unwrap();
+    ui.click(extra);
+    assert_eq!(ui.app.key_edits[&(0, 1)], "KC_A\nCW_TOGG\nKC_Z\nKC_F13");
+
+    ui.app.edit_slots[0] = Some("MO(0)".into());
+    ui.app.picker_layer_arg = 1;
+    let output = ui.settle();
+    let binding = find_text(&output, ui.screen, &ui.app.slot_chip_label("MO(0)")).unwrap();
+    ui.click(binding);
+    assert_eq!(keycodes::CATALOG[ui.app.picker_cat].name, "Layers");
+    assert_eq!(ui.app.picker_layer_arg, 0);
+    assert_eq!(ui.app.picker_selection.current.as_deref(), Some("MO(0)"));
+    ui.app.picker_open = false;
+
+    ui.app.edit_slots[0] = Some("LGUI(LSFT(KC_F13))".into());
+    let output = ui.settle();
+    let binding = find_text(&output, ui.screen, "⌘⇧F13").unwrap();
+    ui.click(binding);
+    assert_eq!(ui.app.picker_cat, keycodes::CATALOG.len() + 1);
+    assert_eq!(ui.app.picker_combo_mods, [false, true, false, true]);
+    assert_eq!(ui.app.picker_combo_base, Some(("KC_F13", "F13")));
+    ui.app.picker_open = false;
+
+    // Reopen on a shortcut below the fold and verify the row is on screen.
+    ui.app.edit_slots[0] = Some("LALT(KC_BSPC)".into());
+    let output = ui.settle();
+    let binding = find_text(&output, ui.screen, "⌥⌫").unwrap();
+    ui.click(binding);
+    let output = ui.settle();
+    assert_eq!(ui.app.picker_cat, keycodes::CATALOG.len());
+    assert!(find_text(
+        &output,
+        ui.screen,
+        "Option + Backspace - Delete previous word"
+    )
+    .is_some());
+}
+
+#[test]
+#[ignore = "editor integration; requires an empty disposable HOME"]
+fn caps_indicator_keeps_both_colors_through_save_and_reload() {
+    disposable_home();
+    config::update(|cfg| {
+        cfg.first_run_pending = false;
+        cfg.skip_update_check_on_start = true;
+    })
+    .unwrap();
+    let mut ui = Harness::new(no_device());
+    ui.app.selected_key = Some(1);
+    ui.app.view_layer = 0;
+    let hash = ui.app.layout_hash.clone().unwrap();
+    ui.app.set_glow(0, 1, [4, 5, 6].into());
+    let output = ui.settle();
+    let menu = find_text(&output, ui.screen, "None").unwrap();
+    let output = ui.click(menu);
+    let caps = find_text(&output, ui.screen, "Caps Lock").unwrap();
+    let output = ui.click(caps);
+    assert!(find_text(&output, ui.screen, "On").is_some());
+    assert!(find_text(&output, ui.screen, "Off").is_some());
+    let expected = KeyGlow {
+        rgb: [4, 5, 6],
+        indicator: Some(GlowIndicator::CapsLock([255, 96, 0])),
+        ..KeyGlow::default()
+    };
+    assert_eq!(ui.app.glow_work[&(0, 1)], expected);
+    assert!(ui.app.save_glow());
+    ui.app.glow_work.clear();
+    ui.app.hydrate_glow(&hash);
+    assert_eq!(ui.app.glow_work[&(0, 1)], expected);
+    assert_eq!(ui.app.unsaved_glow_count(), 0);
+    ui.app.caps_lock_on = true;
+    assert_eq!(ui.app.glow_rgb(0)[1], [255, 96, 0]);
+    assert_eq!(ui.app.current_key_srgb(0, 1), [4, 5, 6]);
+    ui.app.caps_lock_on = false;
+    assert_eq!(ui.app.glow_rgb(0)[1], [4, 5, 6]);
+    assert_eq!(
+        ui.app.desired_firmware_state().unwrap().glow[0].glow,
+        expected
+    );
+    assert!(ui.app.key_edits.is_empty());
+
+    // Both rows have separate Normal and Colour controls.
+    let output = ui.settle();
+    let off_normal = find_text(&output, ui.screen, "Normal").unwrap();
+    let output = ui.click(off_normal);
+    assert!(ui.app.glow_work[&(0, 1)].normal_off);
+    ui.app.caps_lock_on = false;
+    assert_eq!(ui.app.glow_colors(0)[1], ui.app.layout_glow(0, 1));
+    ui.app.caps_lock_on = true;
+    assert_eq!(ui.app.glow_rgb(0)[1], [255, 96, 0]);
+    let on_normal = visible_text(&output, ui.screen)
+        .into_iter()
+        .filter(|(text, _)| text == "Normal")
+        .nth(1)
+        .unwrap()
+        .1
+        .center();
+    let output = ui.click(on_normal);
+    let off_colour = find_text(&output, ui.screen, "Colour").unwrap();
+    ui.click(off_colour);
+    let normal_on = KeyGlow {
+        normal_on: true,
+        ..expected
+    };
+    assert_eq!(ui.app.glow_work[&(0, 1)], normal_on);
+    assert!(ui.app.save_glow());
+    ui.app.glow_work.clear();
+    ui.app.hydrate_glow(&hash);
+    assert_eq!(ui.app.glow_work[&(0, 1)], normal_on);
+    ui.app.caps_lock_on = true;
+    assert_eq!(ui.app.glow_colors(0)[1], ui.app.layout_glow(0, 1));
+    ui.app.caps_lock_on = false;
+    assert_eq!(ui.app.glow_rgb(0)[1], [4, 5, 6]);
+}
+
+#[test]
+#[ignore = "editor integration; requires an empty disposable HOME"]
+fn caps_assign_picker_and_default_indicator() {
+    disposable_home();
+    config::update(|cfg| {
+        cfg.first_run_pending = false;
+        cfg.skip_update_check_on_start = true;
+    })
+    .unwrap();
+    let mut ui = Harness::new(no_device());
+    ui.app.selected_key = Some(1);
+    ui.app.view_layer = 0;
+    ui.settle();
+    for (query, label, code) in [
+        ("capslock", "Caps Lock", "KC_CAPS"),
+        ("caps word", "Caps Word", "CW_TOGG"),
+    ] {
+        ui.app.picker_open = true;
+        ui.app.picker_slot = 0;
+        ui.app.picker_search = query.into();
+        let output = ui.settle();
+        let button = find_text(&output, ui.screen, label).unwrap();
+        ui.click(button);
+        assert_eq!(ui.app.key_edits[&(0, 1)], code);
+    }
+    let output = ui.settle();
+    let menu = find_text(&output, ui.screen, "None").unwrap();
+    let output = ui.click(menu);
+    let word = visible_text(&output, ui.screen)
+        .into_iter()
+        .rev()
+        .find(|(text, _)| text == "Caps Word")
+        .unwrap()
+        .1
+        .center();
+    ui.click(word);
+    let glow = ui.app.glow_work[&(0, 1)];
+    assert!(matches!(glow.indicator, Some(GlowIndicator::CapsWord(_))));
+    assert!(glow.normal_off);
+    assert!(!glow.normal_on);
+    ui.app.edit_slots[1] = Some("KC_LSFT".into());
+    ui.app.stage_slots(0, 1);
+    assert_eq!(ui.app.key_dances[&(0, 1)], ui.app.edit_slots);
+    assert!(!ui.app.key_edits.contains_key(&(0, 1)));
+}
+
+#[test]
+#[ignore = "editor integration; requires an empty disposable HOME"]
+fn reset_unsupported_key_and_reassign() {
+    disposable_home();
+    config::update(|cfg| {
+        cfg.first_run_pending = false;
+        cfg.skip_update_check_on_start = true;
+    })
+    .unwrap();
+    let mut ui = Harness::new(no_device());
+    let (id, mut layout) = crate::oryx_api::bundled_default_voyager_layout().unwrap();
+    let keys = &mut layout.revision.layers[0].keys;
+    keys[0] = serde_json::from_value(serde_json::json!({
+        "tap": {"code":"KC_TRANSPARENT", "macro":[{"code":"KC_A"}]},
+        "hold": {"code":"MO", "layer":1}
+    }))
+    .unwrap();
+    keys[1] = serde_json::from_value(serde_json::json!({
+        "tap": {"code":"RGB", "color":"#ff0000"}
+    }))
+    .unwrap();
+    ui.app.layout_hash = Some(id.hash.clone());
+    ui.app.layout = Some(layout);
+    ui.app.view_layer = 0;
+    ui.app.selected_key = Some(0);
+    ui.app.glow_work.insert((0, 0), [10, 20, 30].into());
+    let output = ui.settle();
+    assert!(!ui.app.assignment_editable(0, 0));
+    let reset = find_text(&output, ui.screen, "Reset assignment").unwrap();
+    let output = ui.click(reset);
+    assert!(ui.app.assignment_editable(0, 0));
+    assert!(ui.app.edit_slots.iter().all(Option::is_none));
+    assert_eq!(ui.app.key_edits[&(0, 0)], "KC_NO");
+    assert_eq!(ui.app.glow_work[&(0, 0)].rgb, [10, 20, 30]);
+    assert!(!ui.app.assignment_editable(0, 1));
+    let pick = find_text(&output, ui.screen, "- pick…").unwrap();
+    ui.click(pick);
+    assert!(ui.app.picker_open);
+    ui.app.picker_search = "KC_F13".into();
+    let output = ui.settle();
+    let replacement = find_text(&output, ui.screen, "F13").unwrap();
+    let output = ui.click(replacement);
+    assert_eq!(ui.app.key_edits[&(0, 0)], "KC_F13");
+    ui.app.hydrate_staged(&id.hash);
+    assert!(ui.app.assignment_editable(0, 0));
+    assert_eq!(ui.app.desired_firmware_maps().0[&(0, 0)], "KC_F13");
+    let revert = find_text(&output, ui.screen, "Revert this key").unwrap();
+    ui.click(revert);
+    assert!(!ui.app.assignment_editable(0, 0));
+    assert!(ui.app.key_edits.is_empty());
+
+    ui.app.selected_key = Some(1);
+    ui.app.profile_state = ui.app.desired_firmware_state();
+    ui.app.active_profile = Some("Test".into());
+    ui.app.reset_unsupported_assignment(0, 1);
+    assert!(ui.app.assignment_editable(0, 1));
+    ui.app.revert_key_assignment(0, 1);
+    assert!(!ui.app.assignment_editable(0, 1));
+    assert!(load_profile("Test").unwrap().edits.is_empty());
+
+    for serial in ["unknown", "layout/rev~kj0123456789"] {
+        ui.app.connected = Some(("Voyager".into(), serial.into()));
+        ui.app.reset_unsupported_assignment(0, 1);
+        assert!(ui.app.key_edits.is_empty());
+        assert!(!ui.app.assignment_editable(0, 1));
+    }
+}
+
+#[test]
 #[ignore = "integration test; run explicitly in an empty disposable HOME"]
 fn first_run_skip_is_persistent() {
     let home = disposable_home();
@@ -456,6 +720,37 @@ fn first_run_restart_check() {
     println!("FIRST_RUN_RESTART_PASS ready={ready}");
 }
 
+#[test]
+#[ignore = "GUI integration; requires an empty disposable HOME"]
+fn main_window_close_quits_except_during_firmware_write() {
+    disposable_home();
+    let mut ui = Harness::new(no_device());
+    for writing in [false, true, false] {
+        ui.app.flash_state = writing.then_some(FlashState::Working {
+            phase: "Writing firmware",
+            fraction: 0.5,
+        });
+        let mut input = RawInput {
+            screen_rect: Some(ui.screen),
+            ..Default::default()
+        };
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .events
+            .push(egui::ViewportEvent::Close);
+        let output = ui.ctx.run(input, |ctx| ui.app.update_frame(ctx));
+        let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+        assert_eq!(
+            commands.contains(&egui::ViewportCommand::CancelClose),
+            writing
+        );
+        assert!(!commands.contains(&egui::ViewportCommand::Visible(false)));
+        assert_eq!(ui.app.flash_close_blocked, writing);
+    }
+}
+
 /// Test the actual disabled update control; the candidate is deliberately
 /// nonexistent and cannot modify an installed app even if this test regresses.
 #[cfg(target_os = "macos")]
@@ -514,7 +809,7 @@ fn update_button_blocks_firmware_operations() {
             .expect("update action remains visible while blocked");
         frame(&mut ui, vec![InputEvent::PointerMoved(pos)]);
         for pressed in [true, false] {
-            frame(
+            let output = frame(
                 &mut ui,
                 vec![InputEvent::PointerButton {
                     pos,
@@ -523,12 +818,14 @@ fn update_button_blocks_firmware_operations() {
                     modifiers: egui::Modifiers::NONE,
                 }],
             );
+            assert!(!output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close));
         }
         assert!(
             ui.app.update_download_error.is_none(),
             "blocked button invoked installer"
         );
-        assert!(!ui.app.tray_quit_armed);
         println!("UPDATE_BLOCKED: {reason}");
     }
 
@@ -568,7 +865,7 @@ fn firmware_state_recovery_is_selective() {
         vec![FirmwareGlow {
             layer: 0,
             key: 1,
-            rgb: [13, 29, 47],
+            glow: [13, 29, 47].into(),
         }],
     );
     let marker = state.state_id().unwrap();
@@ -661,8 +958,8 @@ fn firmware_state_recovery_is_selective() {
         std::fs::read(&durable).unwrap()
     );
     assert!(config::load_checked().unwrap().show_cpu_header);
-    assert_eq!(ui.app.device_glow_map().get(&(0, 1)), Some(&[13, 29, 47]));
-    assert_eq!(ui.app.glow_work.get(&(0, 1)), Some(&[13, 29, 47]));
+    assert_eq!(ui.app.device_glow_map()[&(0, 1)].rgb, [13, 29, 47]);
+    assert_eq!(ui.app.glow_work[&(0, 1)].rgb, [13, 29, 47]);
     assert!(ui.app.publish_blocker().is_none());
     assert!(!ui.app.flash_in_progress());
     let output = ui.settle();

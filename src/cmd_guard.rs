@@ -2,8 +2,6 @@
 //! disabled while a ZSA keyboard is connected, and restored the moment it is
 //! unplugged or the command exits. No daemon: it runs in the foreground.
 
-#![cfg(target_os = "macos")]
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;

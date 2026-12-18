@@ -364,6 +364,7 @@ fn modifier_wrapper(word: &str) -> Option<&'static str> {
 /// the numpad.
 fn base_key_code(word: &str) -> Option<&'static str> {
     let alias = match word {
+        s if s.eq_ignore_ascii_case("caps") => "Caps Lock",
         "Up" => "↑",
         "Down" => "↓",
         "Left" => "←",

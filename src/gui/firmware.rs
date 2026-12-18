@@ -224,10 +224,10 @@ impl App {
             self.custom_layers.clone(),
             self.glow_work
                 .iter()
-                .map(|(&(layer, key), &rgb)| FirmwareGlow {
+                .map(|(&(layer, key), &glow)| FirmwareGlow {
                     layer,
                     key: key as u16,
-                    rgb,
+                    glow,
                 })
                 .collect(),
         );
@@ -303,12 +303,15 @@ impl App {
         let glow: Vec<localbuild::GlowEdit> = self
             .glow_work
             .iter()
-            .filter(|((layer, key), _)| *layer < oryx && *key < n_keys)
-            .map(|(&(layer, key), &rgb)| localbuild::GlowEdit {
+            .filter(|((layer, key), glow)| {
+                *key < n_keys
+                    && (*layer < oryx || (*layer < self.layer_count() && glow.indicator.is_some()))
+            })
+            .map(|(&(layer, key), &glow)| localbuild::GlowEdit {
                 layer,
                 // Oryx `ledmap` follows visual key/LED order, not LAYOUT order.
                 led: key,
-                rgb,
+                glow,
             })
             .collect();
         self.build_log.clear();
