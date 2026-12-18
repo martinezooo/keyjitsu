@@ -576,7 +576,7 @@ fn split_braced_entries(inner: &str) -> Vec<String> {
     out
 }
 
-fn find_ledmap_layer_block(source: &str, layer: u8) -> Result<(usize, usize, usize)> {
+fn find_ledmap_layer_block(source: &str, layer: u8) -> Result<Option<(usize, usize, usize)>> {
     let map = source
         .find("const uint8_t PROGMEM ledmap")
         .ok_or_else(|| anyhow!("no Oryx ledmap in keymap.c"))?;
@@ -603,18 +603,25 @@ fn find_ledmap_layer_block(source: &str, layer: u8) -> Result<(usize, usize, usi
         };
         if after[..open_rel].contains('=') {
             let open = after_start + open_rel;
-            return Ok((idx, open + 1, matching_brace(source, open)?));
+            return Ok(Some((idx, open + 1, matching_brace(source, open)?)));
         }
         search_from = after_start;
     }
-    bail!("could not find ledmap layer [{layer}]")
+    Ok(None)
 }
 
 /// Patch persistent layer colors in the Oryx-generated `ledmap`.
 pub fn apply_glow(source: &str, edits: &[GlowEdit]) -> Result<String> {
     let mut out = source.to_string();
+    let mut overlays = std::collections::BTreeMap::<u8, Vec<&GlowEdit>>::new();
     for edit in edits {
-        let (_, start, end) = find_ledmap_layer_block(&out, edit.layer)?;
+        let Some((_, start, end)) = find_ledmap_layer_block(&out, edit.layer)? else {
+            if edit.led >= layer_key_count(&out, edit.layer)? {
+                bail!("LED {} is outside layer {}", edit.led, edit.layer);
+            }
+            overlays.entry(edit.layer).or_default().push(edit);
+            continue;
+        };
         let inner = &out[start..end];
         let mut entries = split_braced_entries(inner);
         if edit.led >= entries.len() {
@@ -631,6 +638,42 @@ pub fn apply_glow(source: &str, edits: &[GlowEdit]) -> Result<String> {
         entries[edit.led] = format!("{lead}{{{},{},{}}}", hsv[0], hsv[1], hsv[2]);
         let rebuilt = entries.join(",");
         out.replace_range(start..end, &rebuilt);
+    }
+    if !overlays.is_empty() {
+        // Oryx omits layers without static colors. Apply only the edited LEDs
+        // after its default animation, inside the existing layer-lighting guard.
+        let indicators = out
+            .find("bool rgb_matrix_indicators_user(void)")
+            .ok_or_else(|| anyhow!("missing Oryx RGB indicators"))?;
+        let start = indicators
+            + out[indicators..]
+                .find('{')
+                .ok_or_else(|| anyhow!("missing RGB indicator body"))?;
+        let end = matching_brace(&out, start)?;
+        let switch = "switch (biton32(layer_state)) {";
+        let open = start
+            + out[start..end]
+                .find(switch)
+                .ok_or_else(|| anyhow!("missing Oryx layer color switch"))?
+            + switch.len()
+            - 1;
+        let close = matching_brace(&out, open)?;
+        let mut code = String::new();
+        for (layer, mut leds) in overlays {
+            leds.sort_by_key(|edit| edit.led);
+            code.push_str(&format!(
+                "\n    if (biton32(layer_state) == {layer}) {{\n      RGB kj_color;\n"
+            ));
+            for edit in leds {
+                let [h, s, v] = rgb_to_hsv(edit.rgb);
+                code.push_str(&format!(
+                    "      kj_color = hsv_to_rgb_with_value((HSV){{.h={h}, .s={s}, .v={v}}});\n      rgb_matrix_set_color({}, kj_color.r, kj_color.g, kj_color.b);\n",
+                    edit.led
+                ));
+            }
+            code.push_str("    }");
+        }
+        out.insert_str(close + 1, &code);
     }
     Ok(out)
 }
@@ -757,7 +800,7 @@ pub fn remove_layer(source: &str, layer: u8) -> Result<String> {
 
     // Oryx stores per-layer LED colors in a parallel designated array. Keep
     // it structurally aligned with keymaps[] when it exists.
-    if let Ok((entry_start, _, entry_end)) = find_ledmap_layer_block(&out, layer) {
+    if let Ok(Some((entry_start, _, entry_end))) = find_ledmap_layer_block(&out, layer) {
         let line_start = out[..entry_start]
             .rfind('\n')
             .map(|index| index + 1)
@@ -782,6 +825,7 @@ pub fn remove_layer(source: &str, layer: u8) -> Result<String> {
             .filter_map(|old| {
                 find_ledmap_layer_block(&out, old)
                     .ok()
+                    .flatten()
                     .map(|(start, _, _)| (start, old))
             })
             .collect();
@@ -1135,6 +1179,39 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         .unwrap();
         assert!(out.contains("[0] = { {0,0,0}, {10,20,30}, {40,50,60} }"));
         assert!(out.contains("[1] = { {1,2,3}, {0,255,255}, {7,8,9} }"));
+    }
+
+    #[test]
+    fn glow_on_omitted_layer_preserves_other_leds_and_oryx_defaults() {
+        let src = format!(
+            "{SAMPLE}\n{}",
+            r#"
+const uint8_t PROGMEM ledmap[][RGB_MATRIX_LED_COUNT][3] = {
+    [1] = { {10,20,30} },
+};
+bool rgb_matrix_indicators_user(void) {
+  if (!keyboard_config.disable_layer_led) {
+    switch (biton32(layer_state)) {
+      case 1: set_layer_color(1); break;
+      default: break;
+    }
+  }
+  return true;
+}"#
+        );
+        let edit = GlowEdit {
+            layer: 0,
+            led: 1,
+            rgb: [255, 0, 0],
+        };
+        let out = apply_glow(&src, &[edit]).unwrap();
+        assert!(out.contains("[1] = { {10,20,30} }"));
+        assert!(out.contains("default: break;\n    }\n    if (biton32(layer_state) == 0)"));
+        assert!(out.contains(".h=0, .s=255, .v=255"));
+        assert!(out.contains("rgb_matrix_set_color(1, kj_color.r, kj_color.g, kj_color.b)"));
+        assert_eq!(out.matches("rgb_matrix_set_color(").count(), 1);
+        assert!(apply_glow(&src, &[GlowEdit { led: 9, ..edit }]).is_err());
+        assert!(apply_glow(&src, &[GlowEdit { layer: 2, ..edit }]).is_err());
     }
 
     #[test]

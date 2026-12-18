@@ -6,6 +6,147 @@
 
 use super::*;
 
+fn key_hex([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+fn parse_key_hex(text: &str) -> Option<[u8; 3]> {
+    let digits = text.strip_prefix('#').unwrap_or(text);
+    if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let [_, r, g, b] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
+    Some([r, g, b])
+}
+
+fn parse_key_color(text: &str) -> Option<[u8; 3]> {
+    let text = text.trim();
+    if !text.contains(',') {
+        return parse_key_hex(text);
+    }
+
+    // egui's picker copies either sRGB bytes or linear RGB decimals.
+    let linear = text.contains('.');
+    let mut parts = text.split(',').map(str::trim);
+    let mut rgb = [0; 3];
+    for out in &mut rgb {
+        let channel = parts.next()?;
+        *out = if linear {
+            let value = channel.parse::<f32>().ok()?;
+            if !(0.0..=1.0).contains(&value) {
+                return None;
+            }
+            egui::ecolor::gamma_u8_from_linear_f32(value)
+        } else {
+            channel.parse().ok()?
+        };
+    }
+    parts.next().is_none().then_some(rgb)
+}
+
+fn key_color_picker(ui: &mut egui::Ui, id: egui::Id, rgb: &mut [u8; 3]) -> bool {
+    use egui::color_picker::{color_picker_color32, Alpha};
+
+    let mut color = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+    let swatch = ui
+        .add(
+            egui::Button::new("")
+                .fill(color)
+                .min_size(ui.spacing().interact_size),
+        )
+        .on_hover_text(key_hex(*rgb));
+    let mut changed = false;
+    egui::Popup::menu(&swatch)
+        .id(id.with("picker"))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.spacing_mut().slider_width = 275.0;
+            if color_picker_color32(ui, &mut color, Alpha::Opaque) {
+                *rgb = [color.r(), color.g(), color.b()];
+                changed = true;
+            }
+            ui.horizontal(|ui| {
+                ui.label("Hex");
+                let field = id.with("hex");
+                let mut text = ui
+                    .data_mut(|data| data.remove_temp::<String>(field))
+                    .filter(|_| !changed && ui.memory(|m| m.has_focus(field)))
+                    .unwrap_or_else(|| key_hex(*rgb));
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut text)
+                        .id(field)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(82.0),
+                );
+                if edit.changed() {
+                    if let Some(value) = parse_key_hex(text.trim()) {
+                        *rgb = value;
+                        changed = true;
+                    }
+                }
+                if edit.has_focus() {
+                    ui.data_mut(|data| data.insert_temp(field, text));
+                }
+                if ui.small_button("Copy hex").clicked() {
+                    ui.ctx().copy_text(key_hex(*rgb));
+                }
+            });
+        });
+    changed
+}
+
+fn key_color_edit(ui: &mut egui::Ui, target: impl std::hash::Hash, rgb: &mut [u8; 3]) -> bool {
+    let id = ui.make_persistent_id(("key_color", target));
+    let frame = ui.ctx().cumulative_frame_nr();
+    let mut changed = false;
+    // Native eframe queues RequestPaste after rendering, reads the clipboard
+    // after the next render, then delivers the event in the following frame.
+    if let Some(deadline) = ui.data(|data| data.get_temp::<u64>(id)) {
+        let paste = ui.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::Paste(text) => Some(parse_key_color(text)),
+                _ => None,
+            })
+        });
+        if paste.is_none() && frame < deadline {
+            ui.ctx().request_repaint();
+        } else {
+            ui.data_mut(|data| data.remove::<u64>(id));
+            if frame <= deadline {
+                if let Some(Some(color)) = paste {
+                    *rgb = color;
+                    changed = true;
+                } else {
+                    ui.data_mut(|data| data.insert_temp(id, Instant::now()));
+                }
+            }
+        }
+    }
+    changed |= key_color_picker(ui, id, rgb);
+    if ui.small_button("Copy").clicked() {
+        let [r, g, b] = *rgb;
+        ui.ctx().copy_text(format!("{r}, {g}, {b}"));
+    }
+    if ui
+        .small_button("Paste")
+        .on_hover_text("Paste RGB or #RRGGBB")
+        .clicked()
+    {
+        ui.data_mut(|data| data.insert_temp(id, frame + 2));
+        ui.ctx()
+            .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+    }
+    if changed {
+        ui.data_mut(|data| data.remove::<Instant>(id));
+    } else if ui
+        .data(|data| data.get_temp::<Instant>(id))
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(3))
+    {
+        ui.colored_label(pal::AMBER, "Expected RGB or #RRGGBB");
+    }
+    changed
+}
+
 impl App {
     /// Compact connection/device text for the native window title.
     pub(super) fn connection_title(&self) -> String {
@@ -615,23 +756,22 @@ impl App {
                                 sc.replace('\n', " → ")
                             ),
                         );
-                    } else {
+                    } else if self.assignment_editable(view, i) {
                         ui.label(
                             RichText::new(format!("Effective action · {preview}"))
                                 .size(11.5)
                                 .color(pal::TEXT_DIM),
                         );
                     }
-                    if (staged_dance || staged.is_some())
-                        && ui
-                            .small_button("Revert this key")
-                            .on_hover_text("Remove the pending firmware assignment for this key")
-                            .clicked()
-                    {
-                        self.key_edits.remove(&(view, i));
-                        self.key_dances.remove(&(view, i));
-                        self.save_staged();
-                        self.sync_editor_from_key(view, i);
+                    if (staged_dance || staged.is_some()) && self.assignments_available() {
+                        let label = if self.profile_replaces_oryx_action(view, i) {
+                            "Restore Oryx action"
+                        } else {
+                            "Revert this key"
+                        };
+                        if ui.small_button(label).clicked() {
+                            self.revert_key_assignment(view, i);
+                        }
                     }
                 });
             });
@@ -656,14 +796,23 @@ impl App {
         // Action cards are stacked for scanning and narrow-window resilience.
         // Each gesture owns its controls; key-level appearance stays with the
         // primary action instead of becoming another spreadsheet column.
-        let assignment_editable = self.assignment_editable(view, i);
-        if !assignment_editable {
+        if !self.assignments_available() {
+            ui.colored_label(pal::AMBER, "Key editing requires a known firmware state.");
+        } else if !self.assignment_editable(view, i) {
             ui.colored_label(
                 pal::AMBER,
-                "Read-only: this key uses unsupported Oryx behavior.",
+                "Keyjitsu can’t edit this Oryx action directly. Reset clears all actions for this key on this layer.",
             );
+            if ui
+                .button("Reset assignment")
+                .on_hover_text("Clear all actions for this key on this layer. Keep its lighting.")
+                .clicked()
+            {
+                self.reset_unsupported_assignment(view, i);
+            }
             ui.add_space(4.0);
         }
+        let assignment_editable = self.assignment_editable(view, i);
         let mut open_picker: Option<usize> = None;
         let mut clear_slot: Option<usize> = None;
         ui.label(
@@ -811,9 +960,9 @@ impl App {
                             );
                             ui.add_space(3.0);
                             // Glow color (key-level).
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label("Glow");
-                                if ui.color_edit_button_srgb(&mut self.edit_color).changed() {
+                                if key_color_edit(ui, (view, i, "glow"), &mut self.edit_color) {
                                     self.set_glow(view, i, self.edit_color);
                                 }
                                 if ui
@@ -905,7 +1054,10 @@ impl App {
                                             }
                                         });
                                     if fx.3.is_none() && fx.1.uses_color() {
-                                        changed |= ui.color_edit_button_srgb(&mut fx.2).changed();
+                                        ui.horizontal_wrapped(|ui| {
+                                            changed |=
+                                                key_color_edit(ui, (view, i, "press"), &mut fx.2);
+                                        });
                                     }
                                 }
                                 if changed {
@@ -1175,7 +1327,9 @@ impl App {
     pub(super) fn describe_assignment(&self, key: &crate::oryx_api::OryxKey) -> String {
         let mut parts: Vec<String> = Vec::new();
         if let Some(tap) = &key.tap {
-            if let Some(n) = tap.layer {
+            if let Some(kind) = tap.fallback_kind() {
+                parts.push(kind.to_owned());
+            } else if let Some(n) = tap.layer {
                 let name = self.layer_name(n);
                 let what = match tap.code.as_deref() {
                     Some("TO") => format!("Switch to {name}"),
@@ -1305,10 +1459,7 @@ impl App {
     /// Re-stage after a slot change: plain keys become one keycode, keys with
     /// double-tap / tap+hold become a generated tap dance.
     pub(super) fn stage_slots(&mut self, layer: u8, key: usize) {
-        if !self.assignment_editable(layer, key)
-            && !self.key_edits.contains_key(&(layer, key))
-            && !self.key_dances.contains_key(&(layer, key))
-        {
+        if !self.assignment_editable(layer, key) {
             return;
         }
 
@@ -1358,7 +1509,7 @@ impl App {
                     ui.label("search:");
                     ui.add(
                         egui::TextEdit::singleline(&mut self.picker_search)
-                            .hint_text("filter all keycodes…")
+                            .hint_text("Search keys or shortcuts…")
                             .desired_width(220.0),
                     );
                     if !self.picker_search.is_empty() && ui.button("clear").clicked() {
@@ -1565,9 +1716,9 @@ impl App {
                         // modifier syntax. Custom entries first, then the
                         // built-ins (skipping ones you hid from the Cheatsheet).
                         let lib_matches = |c: &str, k: &str, d: &str| {
-                            k.to_lowercase().contains(&query)
-                                || d.to_lowercase().contains(&query)
-                                || c.to_lowercase().contains(&query)
+                            // "delete word" should also find "Delete previous word".
+                            let entry = format!("{c} {k} {d}").to_lowercase();
+                            query.split_whitespace().all(|term| entry.contains(term))
                         };
                         let mut lib_hits: Vec<(&str, &str, &str)> = Vec::new();
                         for c in &self.custom_shortcuts {
@@ -1653,5 +1804,87 @@ impl App {
             open = false;
         }
         self.picker_open = open;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{egui, key_color_edit, key_hex, parse_key_color};
+
+    #[test]
+    fn color_paste_waits_for_native_delivery_and_only_applies_once() {
+        use egui::{Event, PointerButton, RawInput};
+        let ctx = egui::Context::default();
+        let mut rgb = [0; 3];
+        let mut frame = |events| {
+            let mut changed = false;
+            let output = ctx.run(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            changed |= key_color_edit(ui, "glow", &mut rgb);
+                        });
+                    });
+                },
+            );
+            (output, changed, rgb)
+        };
+        let out = frame(vec![]).0;
+        let pos = out
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Paste" => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap();
+        frame(vec![Event::PointerMoved(pos)]);
+        let button = |pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![button(true)]);
+        let out = frame(vec![button(false)]).0;
+        assert!(out.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&egui::ViewportCommand::RequestPaste));
+        assert!(!frame(vec![]).1);
+        let (_, changed, color) = frame(vec![Event::Paste("160, 90, 255".into())]);
+        assert!(changed);
+        assert_eq!(key_hex(color), "#A05AFF");
+        let (_, changed, color) = frame(vec![Event::Paste("#112233".into())]);
+        assert!(!changed);
+        assert_eq!(color, [160, 90, 255]);
+    }
+
+    #[test]
+    fn paste_accepts_both_picker_formats_and_hex() {
+        assert_eq!(parse_key_color(" 160, 90, 255\n"), Some([160, 90, 255]));
+        assert_eq!(parse_key_color("0.000, 0.500, 1.000"), Some([0, 188, 255]));
+        assert_eq!(parse_key_color("#a05Aff"), Some([160, 90, 255]));
+        assert_eq!(parse_key_color("A05AFF"), Some([160, 90, 255]));
+    }
+
+    #[test]
+    fn paste_rejects_invalid_colors() {
+        for text in [
+            "",
+            "hello",
+            "#xz0011",
+            "1,2",
+            "1,2,3,4",
+            "256,0,1",
+            "0.5,-0.1,0.0",
+        ] {
+            assert_eq!(parse_key_color(text), None, "{text}");
+        }
     }
 }
