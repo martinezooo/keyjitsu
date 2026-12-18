@@ -22,6 +22,48 @@ pub struct AutolayerRule {
     pub layer: u8,
 }
 
+/// A status LED follows the lock state even when another key toggles it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GlowIndicator {
+    CapsLock([u8; 3]),
+    CapsWord([u8; 3]),
+}
+
+/// Keep each custom colour while Normal is selected. Omit default flags so
+/// older firmware records retain their byte-for-byte identity.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyGlow {
+    pub rgb: [u8; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indicator: Option<GlowIndicator>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub normal_off: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub normal_on: bool,
+}
+
+impl KeyGlow {
+    /// None leaves the layer's lighting in control of this key.
+    pub fn override_color(self, active: bool) -> Option<[u8; 3]> {
+        match self.indicator {
+            None => Some(self.rgb),
+            Some(GlowIndicator::CapsLock(on) | GlowIndicator::CapsWord(on)) if active => {
+                (!self.normal_on).then_some(on)
+            }
+            Some(_) => (!self.normal_off).then_some(self.rgb),
+        }
+    }
+}
+
+impl From<[u8; 3]> for KeyGlow {
+    fn from(rgb: [u8; 3]) -> Self {
+        Self {
+            rgb,
+            ..Self::default()
+        }
+    }
+}
+
 /// A user-chosen per-key glow color, overriding the layout's own. Flat list so
 /// it round-trips through JSON trivially; keyed by layout hash + layer + key.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -29,7 +71,8 @@ pub struct GlowOverride {
     pub layout: String,
     pub layer: u8,
     pub key: u16,
-    pub rgb: [u8; 3],
+    #[serde(flatten)]
+    pub glow: KeyGlow,
 }
 
 /// Vertical anchor of the layer-peek HUD on its monitor.

@@ -34,11 +34,7 @@ pub struct KeyEdit {
     pub keycode: String,
 }
 
-pub struct GlowEdit {
-    pub layer: u8,
-    pub led: usize,
-    pub rgb: [u8; 3],
-}
+pub use crate::keymap::GlowEdit;
 
 /// A brand-new layer to append: its index + (LAYOUT position → keycode) list.
 pub struct NewLayer {
@@ -380,15 +376,7 @@ pub fn build(spec: &BuildSpec, cancel: &Arc<AtomicBool>, log: &dyn Fn(String)) -
             "Applying {} persistent glow override(s)…",
             glow.len()
         ));
-        let glow_edits: Vec<keymap::GlowEdit> = glow
-            .iter()
-            .map(|g| keymap::GlowEdit {
-                layer: g.layer,
-                led: g.led,
-                rgb: g.rgb,
-            })
-            .collect();
-        patched = keymap::apply_glow(&patched, &glow_edits)?;
+        patched = keymap::apply_glow(&patched, glow)?;
     }
     if let Some(serial) = firmware_serial {
         // Oryx returns SERIAL_NUMBER inside a fixed 32-byte raw-HID report:
@@ -431,6 +419,20 @@ pub fn build(spec: &BuildSpec, cancel: &Arc<AtomicBool>, log: &dyn Fn(String)) -
         )
         .collect();
     let mut rules = rules_mk;
+    let assigns_caps_word = all_codes.iter().any(|code| {
+        code.lines()
+            .any(|step| crate::keycodes::is_caps_word(step.trim()))
+    });
+    if assigns_caps_word
+        || glow.iter().any(|g| {
+            matches!(
+                g.glow.indicator,
+                Some(crate::config::GlowIndicator::CapsWord(_))
+            )
+        })
+    {
+        rules = set_rule(&rules, "CAPS_WORD_ENABLE", "yes");
+    }
     if all_codes.iter().any(|c| crate::keycodes::needs_mousekey(c)) {
         rules = set_rule(&rules, "MOUSEKEY_ENABLE", "yes");
         log("Enabled MOUSEKEY_ENABLE (mouse keycode used)".into());

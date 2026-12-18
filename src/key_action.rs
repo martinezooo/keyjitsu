@@ -9,6 +9,23 @@ const MODIFIER_WRAPPERS: &[&str] = &[
     "LCTL", "RCTL", "LSFT", "RSFT", "LALT", "RALT", "LGUI", "RGUI",
 ];
 
+/// Unpack only the modifiers the Combo picker can reproduce. Right-hand
+/// wrappers and other custom expressions must keep their original spelling.
+pub(crate) fn picker_combo(code: &str) -> Option<([bool; 4], &'static crate::keycodes::KeyDef)> {
+    let mut mods = [false; 4];
+    let mut base = code;
+    while let Some((wrapper, rest)) = base.split_once('(') {
+        let index = ["LCTL", "LSFT", "LALT", "LGUI"]
+            .iter()
+            .position(|&m| m == wrapper)?;
+        mods[index] = true;
+        base = rest.strip_suffix(')')?;
+    }
+    let (_, key, layer) = crate::keycodes::find_binding(base)?;
+    (mods.contains(&true) && layer.is_none() && !crate::keycodes::is_caps_word(key.code))
+        .then_some((mods, key))
+}
+
 fn canonicalize_one_qmk_code(code: &str) -> String {
     let code = code.trim();
     for wrapper in MODIFIER_WRAPPERS {

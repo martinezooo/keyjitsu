@@ -468,7 +468,6 @@ impl App {
                     match crate::macos_updater::begin_install(&staged) {
                         Ok(()) => {
                             self.diagnostics.record("update", "helper_started", "");
-                            self.tray_quit_armed = true;
                             self.egui_ctx
                                 .send_viewport_cmd(egui::ViewportCommand::Close);
                         }
