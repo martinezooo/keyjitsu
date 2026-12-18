@@ -5,6 +5,22 @@ All notable changes to Keyjitsu are documented here. This project follows
 
 ## [Unreleased]
 
+## [0.10.0-beta.10]
+
+### Added
+- Preview built-in RGB effects on screen without a connected keyboard.
+- Show the last minute of Keyjitsu CPU usage in Performance.
+
+### Changed
+- Redesign the welcome screen with a Voyager preview and clearer firmware setup.
+- Improve text contrast, typography, spacing and navigation throughout the app.
+- Improve compact-window layout, heatmap ranking and Settings readability.
+
+### Fixed
+- Keep Keyjitsu's dark palette consistent when the system appearance changes.
+- Do not mark an offline layout as active on the keyboard.
+- Keep right-hand keys accessible when the inspector is open.
+
 ## [0.10.0-beta.9]
 
 ### Added
