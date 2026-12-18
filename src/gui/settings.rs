@@ -40,7 +40,7 @@ mod updater_tests {
 
 impl App {
     pub(super) fn ui_tools(&mut self, ui: &mut egui::Ui) {
-        centered_page(ui, PAGE_MAX_WIDTH, |ui| {
+        centered_page(ui, 930.0, |ui| {
             page_header(ui, "Settings", "");
 
             let fw_pill = if self.setup_busy {
@@ -62,7 +62,7 @@ impl App {
                 |ui, app| app.ui_localbuild(ui),
             );
 
-            tool_card(ui, "🚀", "Application", "", None, self, |ui, app| {
+            tool_card(ui, "◉", "Application", "", None, self, |ui, app| {
                 app.ui_app_card(ui)
             });
 
@@ -83,7 +83,7 @@ impl App {
             };
             tool_card(
                 ui,
-                "💾",
+                "▤",
                 "Saved firmware layouts",
                 "",
                 Some(profile_pill),
@@ -114,12 +114,12 @@ impl App {
 
             #[cfg(target_os = "macos")]
             {
-                tool_card(ui, "🔒", "Keyboard guard", "", None, self, |ui, app| {
+                tool_card(ui, "⌨", "Keyboard guard", "", None, self, |ui, app| {
                     app.ui_guard(ui)
                 });
             }
 
-            tool_card(ui, "📚", "Shortcut library", "", None, self, |ui, app| {
+            tool_card(ui, "⌘", "Shortcut library", "", None, self, |ui, app| {
                 egui::CollapsingHeader::new("Browse the library")
                     .id_salt("shortcut_library")
                     .default_open(false)
@@ -248,7 +248,7 @@ impl App {
 
     /// Performance as its own page using the same page shell as the rest of the app.
     pub(super) fn ui_perf_page(&mut self, ui: &mut egui::Ui) {
-        centered_page(ui, PAGE_MAX_WIDTH, |ui| {
+        centered_page(ui, 880.0, |ui| {
             page_header(ui, "Performance", "");
             if !perf::CPU_SUPPORTED {
                 card(ui, "Unavailable", |ui| {
@@ -256,14 +256,14 @@ impl App {
                 });
                 return;
             }
-            card(ui, "Measurements", |ui| self.ui_performance(ui));
+            card(ui, "Keyjitsu CPU usage", |ui| self.ui_performance(ui));
         });
     }
 
     /// Autolayer as its own page.
     pub(super) fn ui_auto_page(&mut self, ui: &mut egui::Ui) {
-        centered_page(ui, PAGE_MAX_WIDTH, |ui| {
-            page_header(ui, "Autolayer", "Switch layers by active app.");
+        centered_page(ui, 920.0, |ui| {
+            page_header(ui, "Autolayer", "Switch layers when you change apps.");
             let pill = if !cfg!(target_os = "macos") {
                 ("macOS only".to_string(), pal::TEXT_DIM)
             } else if self.autolayer_enabled && self.connected.is_none() {
@@ -280,12 +280,8 @@ impl App {
             } else {
                 ("Off".to_string(), pal::TEXT_DIM)
             };
-            card(ui, "Rules", |ui| {
-                ui.horizontal(|ui| {
-                    status_pill(ui, &pill.0, pill.1);
-                });
-                ui.add_space(8.0);
-                self.ui_autolayer(ui);
+            tool_card(ui, "⇆", "App rules", "", Some(pill), self, |ui, app| {
+                app.ui_autolayer(ui);
             });
         });
     }
@@ -317,12 +313,14 @@ impl App {
         }
 
         ui.add_space(6.0);
-        ui.label(RichText::new("Updates").strong().color(pal::TEXT));
-        ui.label(
-            RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
-                .size(11.5)
-                .color(pal::TEXT_DIM),
-        );
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Updates").strong().color(pal::TEXT));
+            ui.label(
+                RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
+                    .size(13.0)
+                    .color(pal::TEXT_DIM),
+            );
+        });
         if toggle_row(
             ui,
             "Check for updates on startup",
@@ -507,23 +505,79 @@ impl App {
         });
     }
 
+    fn cpu_chart(&self, ui: &mut egui::Ui) {
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), 128.0),
+            egui::Sense::hover(),
+        );
+        let painter = ui.painter_at(rect);
+        let plot = rect.shrink2(egui::vec2(4.0, 10.0));
+        let ceiling = (self
+            .perf_history
+            .iter()
+            .map(|(_, v)| *v)
+            .fold(10.0_f32, f32::max)
+            / 10.0)
+            .ceil()
+            * 10.0;
+        for fraction in [0.0, 0.5, 1.0] {
+            let y = plot.bottom() - fraction * plot.height();
+            painter.hline(
+                plot.left()..=plot.right() - 52.0,
+                y,
+                egui::Stroke::new(1.0_f32, pal::BORDER),
+            );
+            painter.text(
+                egui::pos2(plot.right(), y),
+                egui::Align2::RIGHT_CENTER,
+                format!("{:.0}%", ceiling * fraction),
+                egui::FontId::proportional(12.0),
+                pal::TEXT_DIM,
+            );
+        }
+        let mut last = None;
+        for &(time, value) in &self.perf_history {
+            let age = self.perf_tick.duration_since(time).as_secs_f32();
+            let point = egui::pos2(
+                plot.right() - 52.0 - age / 60.0 * (plot.width() - 52.0),
+                plot.bottom() - value / ceiling * plot.height(),
+            );
+            if let Some((prev_time, prev)) = last {
+                // Leave gaps across sleep and long pauses in rendering.
+                if time.duration_since(prev_time) < Duration::from_secs(3) {
+                    painter.line_segment([prev, point], egui::Stroke::new(2.0_f32, pal::VIOLET_HI));
+                }
+            }
+            last = Some((time, point));
+        }
+        if let Some((_, point)) = last {
+            painter.circle_filled(point, 4.0, pal::CYAN);
+        } else {
+            painter.text(
+                plot.center_top() + egui::vec2(0.0, plot.height() * 0.25),
+                egui::Align2::CENTER_CENTER,
+                "Waiting for the first CPU sample…",
+                egui::FontId::proportional(14.0),
+                pal::TEXT_MUTED,
+            );
+        }
+    }
+
     pub(super) fn ui_performance(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            let c = self.perf_live;
-            let col = if c > 25.0 { pal::AMBER } else { pal::GREEN };
-            ui.label("app CPU:");
-            ui.label(
-                RichText::new(format!("{c:.1}%"))
-                    .strong()
-                    .size(16.0)
-                    .color(col),
-            );
-            ui.weak("keyjitsu only · % of one core");
+            let reading = if self.perf_history.is_empty() {
+                "—".to_owned()
+            } else {
+                format!("{:.1}%", self.perf_live)
+            };
+            ui.label(RichText::new(reading).strong().size(32.0).color(pal::TEXT));
+            ui.weak("of one core · last 60 seconds");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.weak(format!("state: {}", self.perf_state().label()));
+                status_pill(ui, &self.perf_state().label(), pal::TEXT_MUTED);
             });
         });
-        ui.add_space(4.0);
+        self.cpu_chart(ui);
+        ui.add_space(6.0);
         if toggle_row(ui, "Show CPU in sidebar", &mut self.show_cpu_header) {
             let show = self.show_cpu_header;
             self.persist_config("saving CPU display preference", move |cfg| {
@@ -532,6 +586,8 @@ impl App {
         }
         ui.add_space(6.0);
 
+        ui.separator();
+        ui.add_space(6.0);
         if let Some(run) = &self.perf_run {
             let now = Instant::now();
             let (phase, remaining) = if run.phases.is_empty() {
@@ -549,25 +605,31 @@ impl App {
             let mut stop = false;
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new(format!("sampling - {phase}")).color(pal::VIOLET_HI));
+                ui.label(RichText::new(format!("Recording · {phase}")).color(pal::VIOLET_HI));
                 ui.weak(format!("{}s left · {n} samples", remaining.as_secs()));
-                stop = ui.button("stop").clicked();
+                stop = ui.button("Stop").clicked();
             });
             if stop {
                 self.finish_perf();
             }
         } else {
-            ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(RichText::new("▶ Start 5-min sample").color(Color32::WHITE)).fill(pal::VIOLET)).clicked() {
-                    self.start_perf_observe();
-                }
-                if ui
-                    .button("⚖ Compare modes")
-                    .on_hover_text("cycles idle → layout RGB → rainbow → rainbow+minimap (~12s each) and measures CPU in each")
+            ui.columns(2, |cols| {
+                if cols[0]
+                    .add(
+                        egui::Button::new(
+                            RichText::new("Start 5-min sample").color(Color32::WHITE),
+                        )
+                        .fill(pal::VIOLET),
+                    )
                     .clicked()
                 {
+                    self.start_perf_observe();
+                }
+                cols[0].weak("Record average and peak CPU as you work.");
+                if cols[1].button("Compare modes").clicked() {
                     self.start_perf_compare();
                 }
+                cols[1].weak("Cycle through lighting and minimap modes for 12 seconds each.");
             });
         }
 
@@ -1031,28 +1093,27 @@ impl App {
                     });
                 }
             }
-            ui.add_space(4.0);
+            ui.add_space(6.0);
+            ui.separator();
+            ui.add_space(6.0);
 
             let names: Vec<String> = (0..self.layer_count())
                 .map(|n| self.layer_name(n))
                 .collect();
             let mut remove: Option<usize> = None;
-            if self.rules.is_empty() {
-                ui.label(
-                    RichText::new("No rules yet. Add one from a running app below.")
-                        .size(12.0)
-                        .color(pal::TEXT_DIM),
-                );
-                ui.add_space(2.0);
+            if self.rules.is_empty() && names.len() > 1 {
+                ui.label(RichText::new("Choose your first app").strong().size(18.0));
+                ui.weak("Pick a running app, choose the layer to activate and save the rule.");
+                ui.add_space(6.0);
             }
             egui::Grid::new("rules")
                 .num_columns(4)
                 .spacing([10.0, 6.0])
                 .show(ui, |ui| {
                     if !self.rules.is_empty() {
-                        ui.strong("app (bundle id contains)");
-                        ui.strong("process command contains (optional)");
-                        ui.strong("switch to layer");
+                        ui.strong("App bundle ID contains");
+                        ui.strong("Command contains (optional)");
+                        ui.strong("Switch to layer");
                         ui.strong("");
                         ui.end_row();
                     }
@@ -1127,7 +1188,7 @@ impl App {
                                 }
                             }
                         });
-                    if ui.button("＋ blank rule").clicked() {
+                    if ui.button("＋ Blank rule").clicked() {
                         self.rules.push(AutolayerRule {
                             bundle: String::new(),
                             command: None,
@@ -1160,7 +1221,7 @@ impl App {
                 });
             }
 
-            ui.add_space(4.0);
+            ui.add_space(12.0);
             ui.horizontal(|ui| {
                 let reload = ui
                     .add_enabled(!self.rules_dirty, egui::Button::new("Reload config"))

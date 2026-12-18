@@ -257,6 +257,7 @@ const SLOT_COLORS: [Color32; 4] = [
 /// modifier → the matching mod-tap macro. None = not expressible as MT/LT.
 struct App {
     egui_ctx: egui::Context,
+    app_icon: Option<egui::TextureHandle>,
     diagnostics: crate::diagnostics::DiagnosticLog,
     _device_handle: worker::DeviceWorkerHandle,
     erx: Receiver<DevEvent>,
@@ -442,6 +443,7 @@ struct App {
     // Performance sampler
     perf_sampler: perf::CpuSampler,
     perf_live: f32,
+    perf_history: std::collections::VecDeque<(Instant, f32)>,
     perf_tick: Instant,
     perf_run: Option<PerfRun>,
     perf_last: Option<perf::Summary>,
@@ -634,10 +636,10 @@ const PEEK_BOARD_UNITS_TALL: f32 = 6.45;
 
 // App-shell layout tokens. Keep top-level pages and sidebar chrome on one
 // spacing system instead of letting each screen drift independently.
-const SIDEBAR_WIDTH: f32 = 178.0;
+const SIDEBAR_WIDTH: f32 = 186.0;
 const PAGE_MAX_WIDTH: f32 = 1120.0;
-const PAGE_TOP_PAD: f32 = 14.0;
-const PAGE_SIDE_PAD: f32 = 12.0;
+const PAGE_TOP_PAD: f32 = 20.0;
+const PAGE_SIDE_PAD: f32 = 20.0;
 const SIDEBAR_STATUS_H: f32 = 26.0;
 
 /// The app's color system: violet is the brand, cyan is the UI "selected"
@@ -652,30 +654,43 @@ pub(crate) mod pal {
     pub const RAISED: C = INPUT; // same tone; named for "raised control" call sites
     pub const HOVER: C = C::from_rgb(0x30, 0x34, 0x45);
     pub const BORDER: C = C::from_rgb(0x3A, 0x3E, 0x50);
-    pub const VIOLET: C = C::from_rgb(0x8B, 0x5C, 0xF6);
-    pub const VIOLET_HI: C = C::from_rgb(0xA7, 0x8B, 0xFA);
+    pub const VIOLET: C = C::from_rgb(0x79, 0x4C, 0xE1);
+    pub const VIOLET_HI: C = C::from_rgb(0xB7, 0x9C, 0xFF);
     pub const CYAN: C = C::from_rgb(0x22, 0xD3, 0xEE);
     pub const GREEN: C = C::from_rgb(0x22, 0xC5, 0x5E);
     pub const AMBER: C = C::from_rgb(0xF5, 0x9E, 0x0B);
     pub const RED: C = C::from_rgb(0xEF, 0x44, 0x44);
-    pub const TEXT: C = C::from_rgb(0xE5, 0xE7, 0xEB);
-    pub const TEXT_MUTED: C = C::from_rgb(0x9C, 0xA3, 0xAF);
-    pub const TEXT_DIM: C = C::from_rgb(0x6B, 0x72, 0x80);
+    pub const TEXT: C = C::from_rgb(0xF1, 0xF2, 0xF6);
+    pub const TEXT_MUTED: C = C::from_rgb(0xBF, 0xC5, 0xD4);
+    pub const TEXT_DIM: C = C::from_rgb(0x9F, 0xA8, 0xBD);
 }
 
 /// A cohesive, rounded dark devtool theme.
 fn setup_style(ctx: &egui::Context) {
     use egui::{CornerRadius, Stroke};
 
+    // The app paints dark surfaces explicitly. Keep egui's widgets and text
+    // on the same palette when the OS reports or changes its appearance.
+    ctx.set_theme(egui::Theme::Dark);
     let mut style = (*ctx.style()).clone();
+    for (role, size) in [
+        (egui::TextStyle::Body, 14.5),
+        (egui::TextStyle::Button, 14.0),
+        (egui::TextStyle::Small, 12.5),
+    ] {
+        style
+            .text_styles
+            .insert(role, egui::FontId::proportional(size));
+    }
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
     style.spacing.button_padding = egui::vec2(11.0, 5.0);
-    style.spacing.interact_size.y = 27.0;
+    style.spacing.interact_size.y = 30.0;
     style.spacing.window_margin = egui::Margin::same(12);
     style.spacing.menu_margin = egui::Margin::same(8);
 
     let mut v = egui::Visuals::dark();
     v.override_text_color = Some(pal::TEXT);
+    v.weak_text_color = Some(pal::TEXT_MUTED);
     v.panel_fill = pal::SURFACE;
     v.window_fill = pal::SURFACE;
     v.window_stroke = Stroke::new(1.0_f32, pal::BORDER);
@@ -888,6 +903,17 @@ impl App {
             .unwrap_or(0);
         let mut app = App {
             egui_ctx: ctx.clone(),
+            app_icon: eframe::icon_data::from_png_bytes(include_bytes!(
+                "../../resources/icon_256.png"
+            ))
+            .ok()
+            .map(|icon| {
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [icon.width as usize, icon.height as usize],
+                    &icon.rgba,
+                );
+                ctx.load_texture("keyjitsu-logo", image, egui::TextureOptions::LINEAR)
+            }),
             diagnostics: crate::diagnostics::DiagnosticLog::new(),
             _device_handle: device_handle,
             erx,
@@ -1084,6 +1110,7 @@ impl App {
             flash_input: String::new(),
             perf_sampler: perf::CpuSampler::new(),
             perf_live: 0.0,
+            perf_history: std::collections::VecDeque::new(),
             perf_tick: Instant::now(),
             perf_run: None,
             perf_last: None,
@@ -1217,10 +1244,20 @@ impl App {
         if !perf::CPU_SUPPORTED {
             return;
         }
-        // Live CPU read (cheap, sub-Hz).
+        // Keep the chart on the existing sampling cadence.
         if self.perf_tick.elapsed() >= Duration::from_millis(600) {
             self.perf_live = self.perf_sampler.sample();
             self.perf_tick = Instant::now();
+            // The existing sampler produces at most one point per 600 ms.
+            while self
+                .perf_history
+                .front()
+                .is_some_and(|(t, _)| self.perf_tick.duration_since(*t) > Duration::from_secs(60))
+            {
+                self.perf_history.pop_front();
+            }
+            self.perf_history
+                .push_back((self.perf_tick, self.perf_live));
         }
 
         let now = Instant::now();
@@ -1761,19 +1798,26 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(12, 12)),
             )
             .show(ctx, |ui| {
-                let logo = ui.add(
-                    egui::Label::new(
-                        RichText::new("Keyjitsu")
-                            .strong()
-                            .size(19.0)
-                            .color(pal::VIOLET),
-                    )
-                    .sense(egui::Sense::click()),
-                );
-                if logo.clicked() {
-                    self.trigger_keyjitsu_signature();
-                }
-                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if let Some(icon) = &self.app_icon {
+                        ui.add(
+                            egui::Image::new((icon.id(), egui::Vec2::splat(30.0))).corner_radius(7),
+                        );
+                    }
+                    let logo = ui.add(
+                        egui::Label::new(
+                            RichText::new("Keyjitsu")
+                                .strong()
+                                .size(21.0)
+                                .color(pal::TEXT),
+                        )
+                        .sense(egui::Sense::click()),
+                    );
+                    if logo.clicked() {
+                        self.trigger_keyjitsu_signature();
+                    }
+                });
+                ui.add_space(12.0);
                 // Reserve exactly as much room as the footer needs. The old
                 // fixed 34 px budget caused status controls to overlap/compress
                 // as soon as Guard + Minimap + another state were visible.
@@ -1800,7 +1844,7 @@ impl App {
                     .max_height(nav_h)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.spacing_mut().item_spacing.y = 3.0;
                         ui.spacing_mut().interact_size.y = 20.0;
                         for (tab, name, icon, available) in [
                             (Tab::Live, "Layout", "⌨", true),
@@ -1914,10 +1958,10 @@ impl App {
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("KEY INSPECTOR")
+                            RichText::new("Key inspector")
                                 .strong()
-                                .size(10.5)
-                                .color(pal::TEXT_DIM),
+                                .size(17.0)
+                                .color(pal::TEXT),
                         );
                         if self.selected_key.is_some() {
                             ui.with_layout(
@@ -1944,7 +1988,10 @@ impl App {
         // One consistent panel colour across tabs. The keyboard sits on its own
         // raised card (lighter + a soft shadow), so it still reads as the focus
         // without a darker background band next to the sidebar.
-        let canvas = egui::Frame::new().fill(pal::SURFACE);
+        let mut canvas = egui::Frame::new().fill(pal::SURFACE);
+        if self.tab == Tab::Live {
+            canvas = canvas.inner_margin(egui::Margin::symmetric(12, 0));
+        }
         egui::CentralPanel::default().frame(canvas).show(ctx, |ui| {
             {
                 match self.tab {
@@ -2152,7 +2199,7 @@ fn sidebar_status_row(
         egui::pos2(rect.left() + 16.0, cy),
         egui::Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(11.5),
+        egui::FontId::proportional(12.5),
         if clickable {
             pal::TEXT_MUTED
         } else {
@@ -2180,19 +2227,21 @@ fn live_board_size(avail_w: f32, avail_h: f32, cols: f32, rows: f32) -> (f32, f3
     let card_h = 32.0;
     let by_height = ((avail_h - chrome_h - card_h).max(120.0)) / rows;
     let by_width = ((avail_w - card_w).max(120.0)) / cols;
-    let unit = by_height.min(by_width).clamp(34.0, 62.0);
+    // On compact windows a fixed unit floor would hide the rightmost keys
+    // behind the resizable inspector. Prefer scrolling vertically to clipping.
+    let unit = by_height.clamp(34.0, 62.0).min(by_width);
     (unit * cols + card_w, unit * rows + card_h)
 }
 
 fn centered_page(ui: &mut egui::Ui, max_width: f32, body: impl FnOnce(&mut egui::Ui)) {
     let full = ui.available_width();
-    let width = full.min(max_width);
-    let pad = ((full - width) / 2.0).max(PAGE_SIDE_PAD);
+    let width = (full - 2.0 * PAGE_SIDE_PAD).min(max_width).max(0.0);
+    let pad = (full - width) * 0.5;
     ui.add_space(PAGE_TOP_PAD);
     ui.horizontal(|ui| {
         ui.add_space(pad);
         ui.vertical(|ui| {
-            ui.set_width(width - 24.0);
+            ui.set_width(width);
             body(ui);
         });
     });
@@ -2218,7 +2267,7 @@ fn tool_card(
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(RichText::new(icon).size(17.0));
-                ui.label(RichText::new(title).strong().size(16.0).color(pal::TEXT));
+                ui.label(RichText::new(title).strong().size(17.0).color(pal::TEXT));
                 if let Some((t, c)) = pill {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         status_pill(ui, &t, c);
@@ -2247,7 +2296,7 @@ fn sub_item(ui: &mut egui::Ui, selected: bool, dot: bool, label: &str) -> bool {
     } else {
         label.to_string()
     };
-    nav_row(ui, 20.0, 16.0, 6.0, fill, text, 11.5, &label, None).clicked()
+    nav_row(ui, 23.0, 16.0, 6.0, fill, text, 12.5, &label, None).clicked()
 }
 
 /// One sidebar row, painted by hand so the label is always left-aligned
@@ -2275,7 +2324,7 @@ fn nav_row(
     } else {
         fill
     };
-    let p = ui.painter();
+    let p = ui.painter().with_clip_rect(rect);
     if fill != egui::Color32::TRANSPARENT {
         p.rect_filled(rect, radius, fill);
     }
@@ -2289,7 +2338,7 @@ fn nav_row(
     if let Some(b) = badge {
         let galley = p.layout_no_wrap(
             b.to_string(),
-            egui::FontId::proportional(9.5),
+            egui::FontId::proportional(10.5),
             pal::TEXT_DIM,
         );
         let pad = egui::vec2(5.0, 2.0);
@@ -2322,12 +2371,12 @@ fn nav_item(ui: &mut egui::Ui, current: &mut Tab, tab: Tab, icon: &str, name: &s
     };
     if nav_row(
         ui,
-        30.0,
+        34.0,
         0.0,
         8.0,
         fill,
         text,
-        13.5,
+        14.5,
         &format!("{icon}  {name}"),
         badge,
     )
@@ -2341,9 +2390,9 @@ fn nav_item(ui: &mut egui::Ui, current: &mut Tab, tab: Tab, icon: &str, name: &s
 /// Standard page header: a title and one short subtitle line. Every page
 /// that has a header uses this, so type and spacing stay identical.
 fn page_header(ui: &mut egui::Ui, title: &str, subtitle: &str) {
-    ui.label(RichText::new(title).strong().size(21.0).color(pal::TEXT));
+    ui.label(RichText::new(title).strong().size(25.0).color(pal::TEXT));
     if !subtitle.is_empty() {
-        ui.label(RichText::new(subtitle).size(12.5).color(pal::TEXT_DIM));
+        ui.label(RichText::new(subtitle).size(14.0).color(pal::TEXT_MUTED));
     }
     ui.add_space(12.0);
 }
@@ -2360,7 +2409,7 @@ fn card(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
             ui.label(
                 RichText::new(title)
                     .strong()
-                    .size(14.0)
+                    .size(16.0)
                     .color(pal::VIOLET_HI),
             );
             ui.add_space(8.0);
@@ -3190,7 +3239,7 @@ mod combo_tests {
 
 #[cfg(test)]
 mod live_layout_tests {
-    use super::live_board_size;
+    use super::{live_board_size, SIDEBAR_WIDTH};
 
     #[test]
     fn live_board_respects_width_and_height_budgets() {
@@ -3201,6 +3250,9 @@ mod live_layout_tests {
         let (narrow_w, narrow_h) = live_board_size(620.0, 900.0, 14.0, 5.0);
         assert!(narrow_w <= 620.0);
         assert!(narrow_h < h);
+
+        let compact = 980.0 - SIDEBAR_WIDTH - 390.0 - 24.0;
+        assert!(live_board_size(compact, 540.0, 14.5, 6.45).0 <= compact);
     }
 }
 
@@ -3244,6 +3296,25 @@ mod fx_board_restore_tests {
 #[cfg(test)]
 mod app_shell_layout_tests {
     use super::*;
+
+    #[test]
+    fn app_palette_survives_system_theme_changes() {
+        let ctx = egui::Context::default();
+        setup_style(&ctx);
+
+        for theme in [egui::Theme::Light, egui::Theme::Dark, egui::Theme::Light] {
+            let input = egui::RawInput {
+                system_theme: Some(theme),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                let visuals = &ctx.style().visuals;
+                assert_eq!(visuals.text_color(), pal::TEXT);
+                assert_eq!(visuals.panel_fill, pal::SURFACE);
+                assert_eq!(visuals.widgets.inactive.weak_bg_fill, pal::RAISED);
+            });
+        }
+    }
 
     #[test]
     fn sidebar_footer_reserves_one_full_row_per_status() {

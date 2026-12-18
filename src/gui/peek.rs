@@ -293,11 +293,11 @@ impl App {
 
     pub(super) fn ui_peek_page(&mut self, ui: &mut egui::Ui) {
         centered_page(ui, PAGE_MAX_WIDTH, |ui| {
-            page_header(ui, "Minimap", "Global or per-layer overlay.");
+            page_header(ui, "Minimap", "Choose what appears when you switch layers.");
 
             ui.horizontal(|ui| {
                 let scope = if self.minimap_edit_global {
-                    "Editing Global"
+                    "Editing all layers"
                 } else {
                     "Editing this layer"
                 };
@@ -307,8 +307,8 @@ impl App {
                     self.set_minimap_global_enabled(global);
                 }
                 ui.label(
-                    RichText::new("Use Global on all layers")
-                        .size(11.5)
+                    RichText::new("Use global settings for all layers")
+                        .size(13.5)
                         .color(pal::TEXT_MUTED),
                 );
                 if self.minimap_global_enabled && !self.minimap_edit_global {

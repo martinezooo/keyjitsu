@@ -4,7 +4,7 @@ use super::*;
 
 fn heatmap_rank_widths(available: f32) -> (f32, f32, f32) {
     let label = (available * 0.2).clamp(36.0, 48.0);
-    let metric = (available * 0.4).clamp(70.0, 94.0);
+    let metric = (available * 0.43).clamp(78.0, 110.0);
     let bar = (available - 18.0 - label - metric - 18.0).clamp(0.0, 70.0);
     (label, bar, metric)
 }
@@ -62,7 +62,7 @@ impl App {
             ui.vertical_centered(|ui| {
                 if let Some(e) = &self.heat_error {
                     ui.colored_label(pal::RED, "Heatmap data could not be loaded.");
-                    ui.label(RichText::new(e).size(11.0).color(pal::TEXT_DIM));
+                    ui.label(RichText::new(e).size(12.5).color(pal::TEXT_DIM));
                 } else {
                     ui.label("Connect the keyboard to collect statistics.");
                 }
@@ -87,7 +87,6 @@ impl App {
             .map(|(idx, _)| self.heatmap_key_label(self.heat_layer, *idx));
 
         // --- Stats summary card --------------------------------------------
-        ui.add_space(10.0);
         egui::Frame::new()
             .fill(pal::CARD)
             .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
@@ -98,13 +97,13 @@ impl App {
                 ui.horizontal(|ui| {
                     let stat = |ui: &mut egui::Ui, value: String, label: &str| {
                         ui.vertical(|ui| {
-                            ui.label(RichText::new(value).strong().size(20.0).color(pal::TEXT));
-                            ui.label(RichText::new(label).size(11.0).color(pal::TEXT_DIM));
+                            ui.label(RichText::new(value).strong().size(22.0).color(pal::TEXT));
+                            ui.label(RichText::new(label).size(12.5).color(pal::TEXT_DIM));
                         });
                         ui.add_space(26.0);
                     };
-                    stat(ui, format_thousands(layer_total), "presses in scope");
-                    stat(ui, top_label.unwrap_or_else(|| "-".into()), "most used key");
+                    stat(ui, format_thousands(layer_total), "Total presses");
+                    stat(ui, top_label.unwrap_or_else(|| "-".into()), "Most used key");
                     // Scope (all layers / per layer) is picked in the sidebar.
                     stat(
                         ui,
@@ -112,7 +111,7 @@ impl App {
                             None => "all layers".to_string(),
                             Some(n) => self.layer_name(n),
                         },
-                        "scope",
+                        "Scope",
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if self.confirm_reset {
@@ -179,8 +178,8 @@ impl App {
         // card, so nothing runs past the window edge.
         let budget = (avail_h - 118.0).max(200.0);
         let full = ui.available_width();
-        let right_w = 250.0f32.min(full * 0.3);
-        let left_w = full - right_w - 14.0;
+        let right_w = 292.0f32.min(full * 0.33);
+        let left_w = full - right_w - 2.0 * ui.spacing().item_spacing.x - 10.0;
         let (g_cols, g_rows) = self.board_units();
         // Board width capped by the height budget (34px/unit legibility floor).
         let board_cap = (((budget - 76.0) / g_rows).clamp(34.0, 62.0) * g_cols + 48.0).min(left_w);
@@ -214,7 +213,7 @@ impl App {
                             // The frame sits in a horizontal wrapper (for the
                             // centering pad) - lay its content out vertically.
                             ui.vertical(|ui| {
-                                ui.set_width(board_cap - 28.0);
+                                ui.set_width(board_cap - 30.0);
                                 let no_press = vec![false; key_count];
                                 let kb = draw_keyboard(
                                     ui,
@@ -251,7 +250,7 @@ impl App {
                                         if let Some(context) = context {
                                             ui.label(
                                                 RichText::new(context)
-                                                    .size(10.5)
+                                                    .size(12.0)
                                                     .color(pal::TEXT_DIM),
                                             );
                                         }
@@ -298,13 +297,13 @@ impl App {
                         ui.label(
                             RichText::new("Ranking")
                                 .strong()
-                                .size(14.5)
+                                .size(17.0)
                                 .color(pal::TEXT),
                         );
                         if self.heat_layer.is_none() {
                             ui.label(
-                                RichText::new("All layers · summed by physical key")
-                                    .size(10.5)
+                                RichText::new("All layers · by physical key")
+                                    .size(12.0)
                                     .color(pal::TEXT_DIM),
                             );
                         }
@@ -318,7 +317,7 @@ impl App {
                         }
                         let max = ranked.first().map(|(_, c)| *c).unwrap_or(1) as f32;
                         ui.spacing_mut().item_spacing.y = 3.0;
-                        ui.spacing_mut().interact_size.y = 18.0;
+                        ui.spacing_mut().interact_size.y = 21.0;
                         for (rank, (idx, count)) in ranked.iter().take(rank_rows).enumerate() {
                             let label = self.heatmap_key_label(self.heat_layer, *idx);
                             let context = self
@@ -340,7 +339,8 @@ impl App {
                                 );
                                 let response = ui.add_sized(
                                     [label_width, 16.0],
-                                    egui::Label::new(RichText::new(label).strong().size(12.0))
+                                    egui::Label::new(RichText::new(label).strong().size(13.0))
+                                        .truncate()
                                         .halign(egui::Align::LEFT),
                                 );
                                 if let Some(context) = &context {
@@ -359,9 +359,10 @@ impl App {
                                             "{} · {pct:.1}%",
                                             format_thousands(*count)
                                         ))
-                                        .size(10.5)
+                                        .size(12.0)
                                         .color(pal::TEXT_DIM),
                                     )
+                                    .truncate()
                                     .halign(egui::Align::RIGHT),
                                 );
                             });

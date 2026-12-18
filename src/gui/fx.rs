@@ -65,6 +65,19 @@ impl App {
                 self.fx_step_keyboard_card(ui);
                 ui.add_space(8.0);
                 card(ui, "Active keyboard RGB", |ui| self.ui_rgb_effects(ui));
+            } else if !matches!(self.fx_sel, FxSel::Custom(_)) {
+                if ui.available_width() >= 720.0 {
+                    ui.columns(2, |cols| {
+                        self.fx_tune_card(&mut cols[0]);
+                        self.fx_screen_preview(&mut cols[1]);
+                    });
+                } else {
+                    self.fx_tune_card(ui);
+                    self.fx_screen_preview(ui);
+                }
+                if self.connected.is_some() {
+                    card(ui, "Active keyboard RGB", |ui| self.ui_rgb_effects(ui));
+                }
             } else if ui.available_width() >= 780.0 {
                 ui.columns(2, |cols| {
                     self.fx_tune_card(&mut cols[0]);
@@ -80,6 +93,85 @@ impl App {
         });
     }
 
+    /// Render built-in effects locally. Only the separate hardware test may send RGB.
+    fn fx_screen_preview(&self, ui: &mut egui::Ui) {
+        let (effect, press) = match self.fx_sel {
+            FxSel::Const(Effect::Reactive) => (Effect::Reactive, Some(PressEffect::Flash)),
+            FxSel::Const(effect) => (effect, None),
+            FxSel::Press(press) => (Effect::Off, Some(press)),
+            FxSel::Custom(_) => return,
+        };
+        card(ui, "On-screen preview", |ui| {
+            let id =
+                ui.make_persistent_id(("fx_sample", effect.label(), press.map(PressEffect::label)));
+            let sample = ui.data(|data| data.get_temp::<(usize, Instant)>(id));
+            let elapsed = sample.map_or(0.0, |(_, at)| at.elapsed().as_secs_f32());
+            let duration = press.map_or(3.0, PressEffect::duration);
+            let playing = sample.is_some() && elapsed < duration;
+            let event = sample
+                .filter(|_| playing)
+                .zip(press)
+                .map(|((key, at), effect)| FxEvent {
+                    key,
+                    effect,
+                    at,
+                    color: self.fx_color,
+                    seed: key as u64,
+                    seq: None,
+                    replace_base: false,
+                });
+            let colors = rgb_anim::compute(
+                effect,
+                self.fx_color,
+                self.fx_speed,
+                if effect == Effect::Off {
+                    1.0
+                } else {
+                    self.fx_bright
+                },
+                elapsed.min(duration),
+                &self.glow_rgb(self.view_layer),
+                event.as_slice(),
+                &[],
+                false,
+                self.geometry(),
+            );
+            let glow: Vec<_> = colors
+                .into_iter()
+                .map(|[r, g, b]| ([r, g, b] != [0, 0, 0]).then(|| Color32::from_rgb(r, g, b)))
+                .collect();
+            let board = draw_keyboard(
+                ui,
+                self.geometry(),
+                None,
+                &glow,
+                &[],
+                None,
+                None,
+                None,
+                1.0,
+                false,
+            );
+            if effect == Effect::Layout {
+                ui.weak("Previewing the colors of the selected layer.");
+                return;
+            }
+            if let Some(key) = board.clicked {
+                ui.data_mut(|data| data.insert_temp(id, (key, Instant::now())));
+                ui.ctx().request_repaint();
+            } else if playing {
+                ui.ctx().request_repaint_after(Duration::from_millis(60));
+            }
+            ui.weak(if playing {
+                "Playing on screen…"
+            } else if press.is_some() {
+                "Click a key to preview the effect here."
+            } else {
+                "Click a key to play a three-second preview."
+            });
+        });
+    }
+
     fn fx_library_group(&self) -> FxLibraryGroup {
         match self.fx_sel {
             FxSel::Const(_) => FxLibraryGroup::BuiltIn,
@@ -89,7 +181,7 @@ impl App {
     }
 
     fn fx_selector_card(&mut self, ui: &mut egui::Ui) {
-        card(ui, "Effect", |ui| {
+        card(ui, "Effect library", |ui| {
             let mut group = self.fx_library_group();
             ui.horizontal_wrapped(|ui| {
                 if ui
@@ -136,7 +228,6 @@ impl App {
             ui.add_space(6.0);
 
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Effect").size(11.0).color(pal::TEXT_DIM));
                 match self.fx_library_group() {
                     FxLibraryGroup::BuiltIn => {
                         let selected = match self.fx_sel {
@@ -144,7 +235,8 @@ impl App {
                             _ => Effect::Layout,
                         };
                         egui::ComboBox::from_id_salt("fx_library_builtin")
-                            .width(250.0)
+                            .width(300.0)
+                            .truncate()
                             .selected_text(selected.label())
                             .show_ui(ui, |ui| {
                                 for (effect, label) in Effect::ALL {
@@ -164,7 +256,8 @@ impl App {
                             _ => PressEffect::Ripple,
                         };
                         egui::ComboBox::from_id_salt("fx_library_press")
-                            .width(250.0)
+                            .width(300.0)
+                            .truncate()
                             .selected_text(selected.label())
                             .show_ui(ui, |ui| {
                                 for (effect, label) in PressEffect::ALL {
@@ -188,7 +281,8 @@ impl App {
                             _ => "My effect",
                         };
                         egui::ComboBox::from_id_salt("fx_library_custom")
-                            .width(250.0)
+                            .width(300.0)
+                            .truncate()
                             .selected_text(selected)
                             .show_ui(ui, |ui| {
                                 for (i, custom) in self.custom_fx.iter().enumerate() {
@@ -319,9 +413,9 @@ impl App {
             };
             ui.label(RichText::new(name).strong().size(15.0).color(pal::TEXT));
             ui.label(
-                RichText::new("Built-in preset · test it first or save your own editable copy.")
-                    .size(11.5)
-                    .color(pal::TEXT_DIM),
+                RichText::new("Save a copy to edit this preset.")
+                    .size(13.5)
+                    .color(pal::TEXT_MUTED),
             );
             ui.add_space(8.0);
 
@@ -345,7 +439,7 @@ impl App {
                 });
             }
 
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let enabled = self.connected.is_some();
                 if ui
                     .add_enabled(enabled, egui::Button::new("⚡ Test on keyboard"))
