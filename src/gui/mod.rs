@@ -644,31 +644,67 @@ const SIDEBAR_STATUS_H: f32 = 26.0;
 /// faithful but calm - these are for the app chrome.
 pub(crate) mod pal {
     use eframe::egui::Color32 as C;
-    pub const BG: C = C::from_rgb(0x0F, 0x10, 0x15); // keyboard canvas (darkest)
-    pub const SURFACE: C = C::from_rgb(0x18, 0x1A, 0x22); // panels / inspector
-    pub const CARD: C = C::from_rgb(0x1D, 0x20, 0x2A); // cards (raised over surface)
-    pub const INPUT: C = C::from_rgb(0x25, 0x28, 0x36); // inputs / controls
-    pub const RAISED: C = INPUT; // same tone; named for "raised control" call sites
-    pub const HOVER: C = C::from_rgb(0x30, 0x34, 0x45);
-    pub const BORDER: C = C::from_rgb(0x3A, 0x3E, 0x50);
-    pub const VIOLET: C = C::from_rgb(0x79, 0x4C, 0xE1);
-    pub const VIOLET_HI: C = C::from_rgb(0xB7, 0x9C, 0xFF);
-    pub const CYAN: C = C::from_rgb(0x22, 0xD3, 0xEE);
-    pub const GREEN: C = C::from_rgb(0x22, 0xC5, 0x5E);
-    pub const AMBER: C = C::from_rgb(0xF5, 0x9E, 0x0B);
-    pub const RED: C = C::from_rgb(0xEF, 0x44, 0x44);
-    pub const TEXT: C = C::from_rgb(0xF1, 0xF2, 0xF6);
-    pub const TEXT_MUTED: C = C::from_rgb(0xBF, 0xC5, 0xD4);
-    pub const TEXT_DIM: C = C::from_rgb(0x9F, 0xA8, 0xBD);
+    use std::cell::Cell;
+
+    // Keyjitsu paints its chrome on the UI thread. Keep separate test
+    // contexts on other threads independent of this preference.
+    thread_local! { static LIGHT: Cell<bool> = const { Cell::new(false) }; }
+    pub fn light() -> bool {
+        LIGHT.get()
+    }
+    pub fn set_light(on: bool) {
+        LIGHT.set(on);
+    }
+
+    const fn hex(v: u32) -> C {
+        C::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+    }
+
+    // Uppercase on purpose: these were consts until light mode made them
+    // theme-dependent, and call sites still read as palette tokens.
+    macro_rules! tokens {
+        ($($name:ident: $dark:literal, $light:literal;)*) => {$(
+            #[allow(non_snake_case)]
+            pub fn $name() -> C {
+                if light() { hex($light) } else { hex($dark) }
+            }
+        )*};
+    }
+    // name: dark, light. Light accents are darkened so they keep ~4.5:1
+    // contrast as text on the white/grey surfaces.
+    tokens! {
+        BG: 0x0F1015, 0xE6E8EF;         // keyboard canvas (deepest)
+        SURFACE: 0x181A22, 0xF3F4F8;    // panels / inspector
+        CARD: 0x1D202A, 0xFFFFFF;       // cards (raised over surface)
+        INPUT: 0x252836, 0xE9EBF2;      // inputs / controls
+        HOVER: 0x303445, 0xDADDE8;
+        BORDER: 0x3A3E50, 0xC9CDDA;
+        VIOLET: 0x794CE1, 0x6D28D9;
+        VIOLET_HI: 0xB79CFF, 0x6D28D9;
+        CYAN: 0x22D3EE, 0x075E77;
+        GREEN: 0x22C55E, 0x126832;
+        AMBER: 0xF59E0B, 0x92400E;
+        RED: 0xEF4444, 0xB91C1C;
+        TEXT: 0xF1F2F6, 0x1B1D26;
+        TEXT_MUTED: 0xBFC5D4, 0x4B5160;
+        TEXT_DIM: 0x9FA8BD, 0x535D71;
+    }
+    /// Same tone as INPUT; named for "raised control" call sites.
+    #[allow(non_snake_case)]
+    pub fn RAISED() -> C {
+        INPUT()
+    }
 }
 
-/// A cohesive, rounded dark devtool theme.
-fn setup_style(ctx: &egui::Context) {
+/// Keep the widget theme and custom palette in sync even if macOS changes appearance.
+fn setup_style(ctx: &egui::Context, light: bool) {
     use egui::{CornerRadius, Stroke};
-
-    // The app paints dark surfaces explicitly. Keep egui's widgets and text
-    // on the same palette when the OS reports or changes its appearance.
-    ctx.set_theme(egui::Theme::Dark);
+    pal::set_light(light);
+    ctx.set_theme(if light {
+        egui::Theme::Light
+    } else {
+        egui::Theme::Dark
+    });
     let mut style = (*ctx.style()).clone();
     for (role, size) in [
         (egui::TextStyle::Body, 14.5),
@@ -685,36 +721,45 @@ fn setup_style(ctx: &egui::Context) {
     style.spacing.window_margin = egui::Margin::same(12);
     style.spacing.menu_margin = egui::Margin::same(8);
 
-    let mut v = egui::Visuals::dark();
-    v.override_text_color = Some(pal::TEXT);
-    v.weak_text_color = Some(pal::TEXT_MUTED);
-    v.panel_fill = pal::SURFACE;
-    v.window_fill = pal::SURFACE;
-    v.window_stroke = Stroke::new(1.0_f32, pal::BORDER);
-    v.extreme_bg_color = pal::INPUT; // text-edit background
-    v.faint_bg_color = pal::CARD;
-    v.hyperlink_color = pal::CYAN;
-    v.selection.bg_fill = pal::VIOLET.gamma_multiply(0.40);
-    v.selection.stroke = Stroke::new(1.0_f32, pal::VIOLET);
+    let mut v = if light {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
+    v.override_text_color = Some(pal::TEXT());
+    v.weak_text_color = Some(pal::TEXT_MUTED());
+    v.panel_fill = pal::SURFACE();
+    v.window_fill = pal::SURFACE();
+    v.window_stroke = Stroke::new(1.0_f32, pal::BORDER());
+    v.extreme_bg_color = pal::INPUT(); // text-edit background
+    v.faint_bg_color = pal::CARD();
+    v.hyperlink_color = pal::CYAN();
+    v.selection.bg_fill = pal::VIOLET().gamma_multiply(0.40);
+    v.selection.stroke = Stroke::new(1.0_f32, pal::VIOLET());
     v.window_corner_radius = CornerRadius::same(12);
     v.menu_corner_radius = CornerRadius::same(8);
 
     let round = CornerRadius::same(7);
     let w = &mut v.widgets;
     w.noninteractive.corner_radius = round;
-    w.noninteractive.bg_stroke = Stroke::new(1.0_f32, pal::BORDER);
+    w.noninteractive.bg_stroke = Stroke::new(1.0_f32, pal::BORDER());
     w.inactive.corner_radius = round;
-    w.inactive.bg_fill = pal::RAISED;
-    w.inactive.weak_bg_fill = pal::RAISED;
-    w.inactive.bg_stroke = Stroke::new(1.0_f32, pal::BORDER);
+    w.inactive.bg_fill = pal::RAISED();
+    w.inactive.weak_bg_fill = pal::RAISED();
+    w.inactive.bg_stroke = Stroke::new(1.0_f32, pal::BORDER());
     w.hovered.corner_radius = round;
-    w.hovered.bg_fill = pal::HOVER;
-    w.hovered.weak_bg_fill = pal::HOVER;
-    w.hovered.bg_stroke = Stroke::new(1.0_f32, pal::VIOLET.gamma_multiply(0.7));
+    w.hovered.bg_fill = pal::HOVER();
+    w.hovered.weak_bg_fill = pal::HOVER();
+    w.hovered.bg_stroke = Stroke::new(1.0_f32, pal::VIOLET().gamma_multiply(0.7));
     w.active.corner_radius = round;
-    w.active.bg_fill = pal::VIOLET.gamma_multiply(0.65);
-    w.active.weak_bg_fill = pal::VIOLET.gamma_multiply(0.6);
-    w.active.bg_stroke = Stroke::new(1.0_f32, pal::VIOLET);
+    if light {
+        w.active.bg_fill = pal::INPUT().lerp_to_gamma(pal::VIOLET(), 0.15);
+        w.active.weak_bg_fill = w.active.bg_fill;
+    } else {
+        w.active.bg_fill = pal::VIOLET().gamma_multiply(0.65);
+        w.active.weak_bg_fill = pal::VIOLET().gamma_multiply(0.6);
+    }
+    w.active.bg_stroke = Stroke::new(1.0_f32, pal::VIOLET());
     w.open.corner_radius = round;
 
     style.visuals = v;
@@ -825,7 +870,6 @@ fn replace_layout_scoped_state(cfg: &mut config::Config, hash: &str, state: Layo
 
 impl App {
     fn new(ctx: &egui::Context, serial: Option<String>) -> App {
-        setup_style(ctx);
         setup_fonts(ctx);
         let (erx, cmd_tx, device_handle) = worker::spawn_device_worker(serial, ctx.clone());
         let (cfg, config_load_error) = match config::load_checked() {
@@ -835,6 +879,7 @@ impl App {
                 Some(format!("loading config: {e:#}")),
             ),
         };
+        setup_style(ctx, cfg.light_mode);
         let (profile_state, profile_load_error) = match cfg.active_profile.as_deref() {
             Some(name) => match load_profile(name) {
                 Ok(state) => (Some(state), None),
@@ -1770,7 +1815,7 @@ impl App {
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .show(ctx, |ui| {
                     ui.colored_label(
-                        pal::AMBER,
+                        pal::AMBER(),
                         "Keyjitsu must stay open until the firmware write finishes.",
                     );
                     ui.label("Do not unplug the keyboard. The app can be closed after flashing completes.");
@@ -1780,7 +1825,7 @@ impl App {
         self.poll_managed_setup();
         if self.show_welcome {
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(pal::SURFACE))
+                .frame(egui::Frame::new().fill(pal::SURFACE()))
                 .show(ctx, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("first_run")
@@ -1798,8 +1843,8 @@ impl App {
             .exact_width(SIDEBAR_WIDTH)
             .frame(
                 egui::Frame::new()
-                    .fill(pal::SURFACE)
-                    .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+                    .fill(pal::SURFACE())
+                    .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
                     .inner_margin(egui::Margin::symmetric(12, 12)),
             )
             .show(ctx, |ui| {
@@ -1814,7 +1859,7 @@ impl App {
                             RichText::new("Keyjitsu")
                                 .strong()
                                 .size(21.0)
-                                .color(pal::TEXT),
+                                .color(pal::TEXT()),
                         )
                         .sense(egui::Sense::click()),
                     );
@@ -1826,7 +1871,7 @@ impl App {
                 // Reserve exactly as much room as the footer needs. The old
                 // fixed 34 px budget caused status controls to overlap/compress
                 // as soon as Guard + Minimap + another state were visible.
-                let mut footer_rows = 1usize; // minimap lock is always present
+                let mut footer_rows = 2usize; // minimap lock and theme
                 #[cfg(target_os = "macos")]
                 {
                     footer_rows += 1; // guard
@@ -1879,8 +1924,9 @@ impl App {
                 // width constraints once two long states shared one row.
                 if let Some(UpdateCheck::Available { tag, .. }) = &self.update_state {
                     let tag = tag.clone();
-                    let resp = sidebar_status_row(ui, &format!("Update · {tag}"), pal::AMBER, true)
-                        .on_hover_text(
+                    let resp =
+                        sidebar_status_row(ui, &format!("Update · {tag}"), pal::AMBER(), true)
+                            .on_hover_text(
                             "A newer Keyjitsu is available. Open Settings for the release link.",
                         );
                     if resp.clicked() {
@@ -1888,7 +1934,7 @@ impl App {
                     }
                 }
                 if let Some(e) = &self.persist_error {
-                    sidebar_status_row(ui, "Save failed", pal::RED, false).on_hover_text(e);
+                    sidebar_status_row(ui, "Save failed", pal::RED(), false).on_hover_text(e);
                 }
                 #[cfg(target_os = "macos")]
                 {
@@ -1905,9 +1951,9 @@ impl App {
                     }
                 }
                 let (label, color) = if self.minimap_locked {
-                    ("Minimap · locked", pal::VIOLET_HI)
+                    ("Minimap · locked", pal::VIOLET_HI())
                 } else {
-                    ("Minimap · unlocked", pal::TEXT_DIM)
+                    ("Minimap · unlocked", pal::TEXT_DIM())
                 };
                 let resp = sidebar_status_row(ui, label, color, true).on_hover_text(
                     if self.minimap_locked {
@@ -1919,8 +1965,23 @@ impl App {
                 if resp.clicked() {
                     self.set_minimap_locked(!self.minimap_locked);
                 }
+                let light = pal::light();
+                let label = if light {
+                    "Theme · light"
+                } else {
+                    "Theme · dark"
+                };
+                if sidebar_status_row(ui, label, pal::TEXT_DIM(), true)
+                    .on_hover_text("Switch between light and dark mode.")
+                    .clicked()
+                {
+                    setup_style(ctx, !light);
+                    self.persist_config("saving theme preference", move |cfg| {
+                        cfg.light_mode = !light
+                    });
+                }
                 if cfg!(target_os = "macos") && self.autolayer_enabled {
-                    sidebar_status_row(ui, "Autolayer · on", pal::GREEN, false)
+                    sidebar_status_row(ui, "Autolayer · on", pal::GREEN(), false)
                         .on_hover_text("Layers follow the frontmost app.");
                 }
                 if perf::CPU_SUPPORTED && self.show_cpu_header {
@@ -1928,7 +1989,11 @@ impl App {
                     sidebar_status_row(
                         ui,
                         &format!("CPU · {c:.1}%"),
-                        if c > 25.0 { pal::AMBER } else { pal::TEXT_DIM },
+                        if c > 25.0 {
+                            pal::AMBER()
+                        } else {
+                            pal::TEXT_DIM()
+                        },
                         false,
                     )
                     .on_hover_text("Keyjitsu's own CPU · % of one core (not system load)");
@@ -1944,8 +2009,8 @@ impl App {
                 .exact_height(58.0)
                 .frame(
                     egui::Frame::new()
-                        .fill(pal::CARD)
-                        .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+                        .fill(pal::CARD())
+                        .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
                         .inner_margin(egui::Margin::symmetric(16, 9)),
                 )
                 .show(ctx, |ui| self.ui_publish_bar(ui));
@@ -1956,8 +2021,8 @@ impl App {
                 .width_range(286.0..=390.0)
                 .frame(
                     egui::Frame::new()
-                        .fill(pal::SURFACE)
-                        .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+                        .fill(pal::SURFACE())
+                        .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
                         .inner_margin(egui::Margin::symmetric(14, 12)),
                 )
                 .show(ctx, |ui| {
@@ -1966,7 +2031,7 @@ impl App {
                             RichText::new("Key inspector")
                                 .strong()
                                 .size(17.0)
-                                .color(pal::TEXT),
+                                .color(pal::TEXT()),
                         );
                         if self.selected_key.is_some() {
                             ui.with_layout(
@@ -1993,7 +2058,7 @@ impl App {
         // One consistent panel colour across tabs. The keyboard sits on its own
         // raised card (lighter + a soft shadow), so it still reads as the focus
         // without a darker background band next to the sidebar.
-        let mut canvas = egui::Frame::new().fill(pal::SURFACE);
+        let mut canvas = egui::Frame::new().fill(pal::SURFACE());
         if self.tab == Tab::Live {
             canvas = canvas.inner_margin(egui::Margin::symmetric(12, 0));
         }
@@ -2238,7 +2303,7 @@ fn sidebar_status_row(
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), SIDEBAR_STATUS_H), sense);
     let fill = if response.hovered() && clickable {
-        pal::HOVER.gamma_multiply(0.55)
+        pal::HOVER().gamma_multiply(0.55)
     } else {
         egui::Color32::TRANSPARENT
     };
@@ -2254,9 +2319,9 @@ fn sidebar_status_row(
         label,
         egui::FontId::proportional(12.5),
         if clickable {
-            pal::TEXT_MUTED
+            pal::TEXT_MUTED()
         } else {
-            pal::TEXT_DIM
+            pal::TEXT_DIM()
         },
     );
     response
@@ -2312,15 +2377,15 @@ fn tool_card(
     body: impl FnOnce(&mut egui::Ui, &mut App),
 ) {
     egui::Frame::new()
-        .fill(pal::CARD)
-        .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+        .fill(pal::CARD())
+        .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
         .corner_radius(egui::CornerRadius::same(12))
         .inner_margin(egui::Margin::same(16))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(RichText::new(icon).size(17.0));
-                ui.label(RichText::new(title).strong().size(17.0).color(pal::TEXT));
+                ui.label(RichText::new(title).strong().size(17.0).color(pal::TEXT()));
                 if let Some((t, c)) = pill {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         status_pill(ui, &t, c);
@@ -2328,7 +2393,7 @@ fn tool_card(
                 }
             });
             if !desc.is_empty() {
-                ui.label(RichText::new(desc).size(12.5).color(pal::TEXT_DIM));
+                ui.label(RichText::new(desc).size(12.5).color(pal::TEXT_DIM()));
             }
             ui.add_space(10.0);
             body(ui, app);
@@ -2340,9 +2405,9 @@ fn tool_card(
 /// `dot` marks the layer the keyboard is physically on.
 fn sub_item(ui: &mut egui::Ui, selected: bool, dot: bool, label: &str) -> bool {
     let (fill, text) = if selected {
-        (pal::VIOLET.gamma_multiply(0.35), pal::TEXT)
+        (pal::VIOLET().gamma_multiply(0.35), pal::TEXT())
     } else {
-        (egui::Color32::TRANSPARENT, pal::TEXT_DIM)
+        (egui::Color32::TRANSPARENT, pal::TEXT_DIM())
     };
     let label = if dot {
         format!("● {label}")
@@ -2373,7 +2438,7 @@ fn nav_row(
     );
     let rect = egui::Rect::from_min_max(full.min + egui::vec2(indent, 0.0), full.max);
     let fill = if fill == egui::Color32::TRANSPARENT && resp.hovered() {
-        pal::HOVER.gamma_multiply(0.55)
+        pal::HOVER().gamma_multiply(0.55)
     } else {
         fill
     };
@@ -2392,7 +2457,7 @@ fn nav_row(
         let galley = p.layout_no_wrap(
             b.to_string(),
             egui::FontId::proportional(10.5),
-            pal::TEXT_DIM,
+            pal::TEXT_DIM(),
         );
         let pad = egui::vec2(5.0, 2.0);
         let bsize = galley.size() + pad * 2.0;
@@ -2403,8 +2468,8 @@ fn nav_row(
             ),
             bsize,
         );
-        p.rect_filled(brect, 4.0, pal::INPUT);
-        p.galley(brect.min + pad, galley, pal::TEXT_DIM);
+        p.rect_filled(brect, 4.0, pal::INPUT());
+        p.galley(brect.min + pad, galley, pal::TEXT_DIM());
     }
     resp
 }
@@ -2418,9 +2483,9 @@ fn nav_item(ui: &mut egui::Ui, current: &mut Tab, tab: Tab, icon: &str, name: &s
         None => (name, None),
     };
     let (fill, text) = if active {
-        (pal::VIOLET, egui::Color32::WHITE)
+        (pal::VIOLET(), egui::Color32::WHITE)
     } else {
-        (egui::Color32::TRANSPARENT, pal::TEXT_MUTED)
+        (egui::Color32::TRANSPARENT, pal::TEXT_MUTED())
     };
     if nav_row(
         ui,
@@ -2443,9 +2508,9 @@ fn nav_item(ui: &mut egui::Ui, current: &mut Tab, tab: Tab, icon: &str, name: &s
 /// Standard page header: a title and one short subtitle line. Every page
 /// that has a header uses this, so type and spacing stay identical.
 fn page_header(ui: &mut egui::Ui, title: &str, subtitle: &str) {
-    ui.label(RichText::new(title).strong().size(25.0).color(pal::TEXT));
+    ui.label(RichText::new(title).strong().size(25.0).color(pal::TEXT()));
     if !subtitle.is_empty() {
-        ui.label(RichText::new(subtitle).size(14.0).color(pal::TEXT_MUTED));
+        ui.label(RichText::new(subtitle).size(14.0).color(pal::TEXT_MUTED()));
     }
     ui.add_space(12.0);
 }
@@ -2453,8 +2518,8 @@ fn page_header(ui: &mut egui::Ui, title: &str, subtitle: &str) {
 /// A titled card grouping settings (no App needed, unlike `section`).
 fn card(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
-        .fill(pal::CARD)
-        .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+        .fill(pal::CARD())
+        .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
@@ -2463,7 +2528,7 @@ fn card(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
                 RichText::new(title)
                     .strong()
                     .size(16.0)
-                    .color(pal::VIOLET_HI),
+                    .color(pal::VIOLET_HI()),
             );
             ui.add_space(8.0);
             body(ui);
@@ -2476,7 +2541,7 @@ fn labeled(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         ui.add_sized(
             [120.0, ui.spacing().interact_size.y],
-            egui::Label::new(egui::RichText::new(label).color(pal::TEXT_MUTED))
+            egui::Label::new(egui::RichText::new(label).color(pal::TEXT_MUTED()))
                 .halign(egui::Align::LEFT),
         );
         add(ui);
@@ -2486,9 +2551,9 @@ fn labeled(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
 /// A group heading: bold light title + optional muted description.
 fn group_header(ui: &mut egui::Ui, title: &str, desc: &str) {
     ui.add_space(8.0);
-    ui.label(RichText::new(title).size(15.0).strong().color(pal::TEXT));
+    ui.label(RichText::new(title).size(15.0).strong().color(pal::TEXT()));
     if !desc.is_empty() {
-        ui.label(RichText::new(desc).size(12.0).color(pal::TEXT_DIM));
+        ui.label(RichText::new(desc).size(12.0).color(pal::TEXT_DIM()));
     }
     ui.add_space(6.0);
 }
@@ -2503,13 +2568,18 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     }
     let t = ui.ctx().animate_bool(resp.id, *on);
     let radius = rect.height() * 0.5;
-    let bg = pal::INPUT.lerp_to_gamma(pal::VIOLET, t);
+    let track = if pal::light() {
+        pal::BORDER()
+    } else {
+        pal::INPUT()
+    };
+    let bg = track.lerp_to_gamma(pal::VIOLET(), t);
     ui.painter()
         .rect_filled(rect, egui::CornerRadius::same(radius as u8), bg);
     ui.painter().rect_stroke(
         rect,
         egui::CornerRadius::same(radius as u8),
-        egui::Stroke::new(1.0_f32, if *on { pal::VIOLET } else { pal::BORDER }),
+        egui::Stroke::new(1.0_f32, if *on { pal::VIOLET() } else { pal::BORDER() }),
         egui::StrokeKind::Inside,
     );
     let cx = egui::lerp((rect.left() + radius)..=(rect.right() - radius), t);
@@ -2525,7 +2595,7 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
 fn toggle_row(ui: &mut egui::Ui, label: &str, on: &mut bool) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        ui.label(RichText::new(label).color(pal::TEXT));
+        ui.label(RichText::new(label).color(pal::TEXT()));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             changed = toggle(ui, on).changed();
         });
@@ -2562,8 +2632,8 @@ fn position_grid(ui: &mut egui::Ui, valign: &mut VAlign, halign: &mut HAlign) {
         ),
     ];
     egui::Frame::new()
-        .fill(pal::INPUT)
-        .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+        .fill(pal::INPUT())
+        .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
         .corner_radius(egui::CornerRadius::same(8))
         .inner_margin(egui::Margin::same(4))
         .show(ui, |ui| {
@@ -2574,9 +2644,9 @@ fn position_grid(ui: &mut egui::Ui, valign: &mut VAlign, halign: &mut HAlign) {
                         for (glyph, h) in cells {
                             let selected = *valign == v && *halign == h;
                             let (fill, fg) = if selected {
-                                (pal::VIOLET, Color32::WHITE)
+                                (pal::VIOLET(), Color32::WHITE)
                             } else {
-                                (pal::CARD, pal::TEXT_MUTED)
+                                (pal::CARD(), pal::TEXT_MUTED())
                             };
                             let resp = egui::Frame::new()
                                 .fill(fill)
@@ -2622,7 +2692,7 @@ fn perf_bar(ui: &mut egui::Ui, frac: f32, color: egui::Color32) {
 fn perf_bar_sized(ui: &mut egui::Ui, frac: f32, color: egui::Color32, width: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 10.0), egui::Sense::hover());
     ui.painter()
-        .rect_filled(rect, egui::CornerRadius::same(3), pal::INPUT);
+        .rect_filled(rect, egui::CornerRadius::same(3), pal::INPUT());
     let mut fill = rect;
     fill.set_width(rect.width() * frac.clamp(0.0, 1.0));
     ui.painter()
@@ -2797,9 +2867,9 @@ fn firmware_map_diff_count(
 
 fn status_dot(ui: &mut egui::Ui, ok: bool) {
     let (c, s) = if ok {
-        (pal::GREEN, "●")
+        (pal::GREEN(), "●")
     } else {
-        (Color32::from_rgb(230, 150, 90), "○")
+        (pal::AMBER(), "○")
     };
     ui.colored_label(c, s);
 }
@@ -3351,21 +3421,46 @@ mod app_shell_layout_tests {
     use super::*;
 
     #[test]
+    fn text_contrast_on_chrome_and_primary_buttons() {
+        fn luminance(c: Color32) -> f32 {
+            let [r, g, b, _] = egui::Rgba::from(c).to_array();
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        fn check(a: Color32, b: Color32) {
+            let (x, y) = (luminance(a), luminance(b));
+            let ratio = (x.max(y) + 0.05) / (x.min(y) + 0.05);
+            assert!(ratio >= 4.5, "{a:?} on {b:?}: {ratio}");
+        }
+        for light in [true, false] {
+            pal::set_light(light);
+            for surface in [pal::BG(), pal::SURFACE(), pal::CARD(), pal::INPUT()] {
+                for text in [pal::TEXT(), pal::TEXT_MUTED(), pal::TEXT_DIM()] {
+                    check(text, surface);
+                }
+            }
+            check(Color32::WHITE, pal::VIOLET());
+        }
+    }
+
+    #[test]
     fn app_palette_survives_system_theme_changes() {
         let ctx = egui::Context::default();
-        setup_style(&ctx);
+        for light in [false, true, false] {
+            setup_style(&ctx, light);
 
-        for theme in [egui::Theme::Light, egui::Theme::Dark, egui::Theme::Light] {
-            let input = egui::RawInput {
-                system_theme: Some(theme),
-                ..Default::default()
-            };
-            let _ = ctx.run(input, |ctx| {
-                let visuals = &ctx.style().visuals;
-                assert_eq!(visuals.text_color(), pal::TEXT);
-                assert_eq!(visuals.panel_fill, pal::SURFACE);
-                assert_eq!(visuals.widgets.inactive.weak_bg_fill, pal::RAISED);
-            });
+            for theme in [egui::Theme::Light, egui::Theme::Dark, egui::Theme::Light] {
+                let input = egui::RawInput {
+                    system_theme: Some(theme),
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    let visuals = &ctx.style().visuals;
+                    assert_eq!(visuals.dark_mode, !light);
+                    assert_eq!(visuals.text_color(), pal::TEXT());
+                    assert_eq!(visuals.panel_fill, pal::SURFACE());
+                    assert_eq!(visuals.widgets.inactive.weak_bg_fill, pal::RAISED());
+                });
+            }
         }
     }
 

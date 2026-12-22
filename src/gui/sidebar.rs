@@ -195,7 +195,7 @@ impl App {
 
     pub(super) fn layout_profile_editor(&mut self, ui: &mut egui::Ui) {
         if let Some(e) = &self.profile_error {
-            ui.colored_label(pal::RED, RichText::new(e).size(10.5));
+            ui.colored_label(pal::RED(), RichText::new(e).size(10.5));
         }
         if !self.prof_new_open {
             return;
@@ -395,7 +395,7 @@ impl App {
                     ui.label(
                         RichText::new("follow board")
                             .size(11.5)
-                            .color(pal::TEXT_DIM),
+                            .color(pal::TEXT_DIM()),
                     );
                 });
             }
@@ -552,7 +552,7 @@ impl App {
                 if ui
                     .add(
                         egui::Button::new(RichText::new("＋ add shortcut").color(Color32::WHITE))
-                            .fill(pal::VIOLET),
+                            .fill(pal::VIOLET()),
                     )
                     .clicked()
                 {
@@ -595,12 +595,12 @@ impl App {
                 ui.label(
                     RichText::new(format!("Detected: {detected}"))
                         .size(10.5)
-                        .color(pal::TEXT_DIM),
+                        .color(pal::TEXT_DIM()),
                 );
             }
         }
         if let Some(status) = &self.shortcut_import_status {
-            ui.label(RichText::new(status).size(11.0).color(pal::TEXT_DIM));
+            ui.label(RichText::new(status).size(11.0).color(pal::TEXT_DIM()));
         }
         ui.horizontal(|ui| {
             if ui
@@ -666,13 +666,13 @@ impl App {
         if self.keys_adding {
             card(ui, "New shortcut", |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("category").size(11.5).color(pal::TEXT_DIM));
+                    ui.label(RichText::new("category").size(11.5).color(pal::TEXT_DIM()));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.draft_sc.category)
                             .hint_text("e.g. Burp")
                             .desired_width(140.0),
                     );
-                    ui.label(RichText::new("keys").size(11.5).color(pal::TEXT_DIM));
+                    ui.label(RichText::new("keys").size(11.5).color(pal::TEXT_DIM()));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.draft_sc.keys)
                             .hint_text("Cmd + Shift + X")
@@ -680,7 +680,7 @@ impl App {
                     );
                 });
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("does").size(11.5).color(pal::TEXT_DIM));
+                    ui.label(RichText::new("does").size(11.5).color(pal::TEXT_DIM()));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.draft_sc.desc)
                             .hint_text("what it does")
@@ -696,7 +696,7 @@ impl App {
                         .add_enabled(
                             ok,
                             egui::Button::new(RichText::new("Save").color(Color32::WHITE))
-                                .fill(pal::VIOLET),
+                                .fill(pal::VIOLET()),
                         )
                         .clicked()
                     {
@@ -756,7 +756,7 @@ impl App {
         ui.label(
             RichText::new(format!("{} shortcuts", rows.len()))
                 .size(11.0)
-                .color(pal::TEXT_DIM),
+                .color(pal::TEXT_DIM()),
         );
         ui.add_space(4.0);
 
@@ -772,22 +772,27 @@ impl App {
                     RichText::new(rcat.to_uppercase())
                         .size(10.5)
                         .strong()
-                        .color(pal::VIOLET_HI),
+                        .color(pal::VIOLET_HI()),
                 );
                 ui.add_space(2.0);
             }
             ui.horizontal(|ui| {
                 // Key chip.
                 egui::Frame::new()
-                    .fill(pal::INPUT)
-                    .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+                    .fill(pal::INPUT())
+                    .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
                     .corner_radius(egui::CornerRadius::same(6))
                     .inner_margin(egui::Margin::symmetric(8, 3))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(keys).monospace().size(12.0).color(pal::TEXT));
+                        ui.label(
+                            RichText::new(keys)
+                                .monospace()
+                                .size(12.0)
+                                .color(pal::TEXT()),
+                        );
                     });
                 ui.add_space(6.0);
-                ui.label(RichText::new(desc).size(12.5).color(pal::TEXT_MUTED));
+                ui.label(RichText::new(desc).size(12.5).color(pal::TEXT_MUTED()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     match custom_i {
                         Some(i) => {
@@ -798,7 +803,7 @@ impl App {
                             {
                                 delete = Some(*i);
                             }
-                            ui.label(RichText::new("yours").size(10.0).color(pal::CYAN));
+                            ui.label(RichText::new("yours").size(10.0).color(pal::CYAN()));
                         }
                         None => {
                             if ui
@@ -811,7 +816,7 @@ impl App {
                         }
                     }
                     if *high {
-                        ui.label(RichText::new("●").size(9.0).color(pal::VIOLET));
+                        ui.label(RichText::new("●").size(9.0).color(pal::VIOLET()));
                     }
                 });
             });

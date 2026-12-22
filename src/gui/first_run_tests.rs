@@ -1372,3 +1372,49 @@ fn drag_only_from_empty_area() {
     }
     assert!(!ui.app.show_welcome);
 }
+
+#[test]
+#[ignore = "GUI integration; requires an empty disposable HOME"]
+fn theme_toggle_persists_at_minimum_size() {
+    // Match a real relaunch. The macOS HID manager belongs to the original
+    // worker's run loop, so don't recreate workers in the same process.
+    let light = std::env::var_os("KEYJITSU_QA_THEME_RESTART").is_some();
+    if light {
+        qa_home();
+    } else {
+        disposable_home();
+        config::update(|cfg| {
+            cfg.first_run_pending = false;
+            cfg.skip_update_check_on_start = true;
+        })
+        .unwrap();
+    }
+    {
+        let mut ui = Harness::new(no_device());
+        ui.screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(980., 600.));
+        let output = ui.settle();
+        let label = if light {
+            "Theme · light"
+        } else {
+            "Theme · dark"
+        };
+        let pos = find_text(&output, ui.screen, label).expect("visible theme toggle");
+        assert_eq!(ui.ctx.style().visuals.dark_mode, !light);
+        ui.click(pos);
+        assert_eq!(ui.ctx.style().visuals.dark_mode, light);
+        assert_eq!(config::load_checked().unwrap().light_mode, !light);
+    }
+    if !light {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "gui::first_run_tests::theme_toggle_persists_at_minimum_size",
+            ])
+            .env("KEYJITSU_QA_THEME_RESTART", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(!config::load_checked().unwrap().light_mode);
+    }
+}
