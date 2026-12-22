@@ -142,7 +142,7 @@ fn key_color_edit(ui: &mut egui::Ui, target: impl std::hash::Hash, rgb: &mut [u8
         .data(|data| data.get_temp::<Instant>(id))
         .is_some_and(|at| at.elapsed() < Duration::from_secs(3))
     {
-        ui.colored_label(pal::AMBER, "Expected RGB or #RRGGBB");
+        ui.colored_label(pal::AMBER(), "Expected RGB or #RRGGBB");
     }
     changed
 }
@@ -236,9 +236,9 @@ impl App {
                     ))
                     .size(13.0)
                     .color(if show_active {
-                        pal::CYAN
+                        pal::CYAN()
                     } else {
-                        pal::TEXT_MUTED
+                        pal::TEXT_MUTED()
                     }),
                 );
             }
@@ -263,8 +263,8 @@ impl App {
         let mut begin_rename = false;
         let mut request_remove = false;
         egui::Frame::new()
-            .fill(pal::CARD)
-            .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+            .fill(pal::CARD())
+            .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
             .corner_radius(egui::CornerRadius::same(10))
             .inner_margin(egui::Margin::symmetric(10, 7))
             .show(ui, |ui| {
@@ -280,16 +280,20 @@ impl App {
                             if n == view {
                                 Color32::WHITE
                             } else {
-                                pal::TEXT_MUTED
+                                pal::TEXT_MUTED()
                             },
                         ))
-                        .fill(if n == view { pal::VIOLET } else { pal::INPUT })
+                        .fill(if n == view {
+                            pal::VIOLET()
+                        } else {
+                            pal::INPUT()
+                        })
                         .stroke(egui::Stroke::new(
                             1.0_f32,
                             if connected && n == active {
-                                pal::CYAN
+                                pal::CYAN()
                             } else {
-                                pal::BORDER
+                                pal::BORDER()
                             },
                         ));
                         if ui.add(button).clicked() {
@@ -327,7 +331,7 @@ impl App {
                         }
                         if layer_count > 1
                             && ui
-                                .button(RichText::new("Remove layer…").color(pal::RED))
+                                .button(RichText::new("Remove layer…").color(pal::RED()))
                                 .clicked()
                         {
                             request_remove = true;
@@ -353,7 +357,7 @@ impl App {
                                     self.view_layer = active;
                                 }
                             }
-                            ui.label(RichText::new("Follow").size(12.5).color(pal::TEXT_MUTED));
+                            ui.label(RichText::new("Follow").size(12.5).color(pal::TEXT_MUTED()));
 
                             let mut glow = self.sync_glow;
                             if toggle(ui, &mut glow)
@@ -367,7 +371,11 @@ impl App {
                                     let _ = self.cmd_tx.send(KbCmd::RgbRelease);
                                 }
                             }
-                            ui.label(RichText::new("Live glow").size(12.5).color(pal::TEXT_MUTED));
+                            ui.label(
+                                RichText::new("Live glow")
+                                    .size(12.5)
+                                    .color(pal::TEXT_MUTED()),
+                            );
                         },
                     );
                 });
@@ -392,7 +400,7 @@ impl App {
         if self.new_layer_open {
             ui.add_space(7.0);
             egui::Frame::new()
-                .fill(pal::INPUT)
+                .fill(pal::INPUT())
                 .corner_radius(egui::CornerRadius::same(8))
                 .inner_margin(egui::Margin::symmetric(10, 7))
                 .show(ui, |ui| {
@@ -427,7 +435,7 @@ impl App {
         if self.rename_layer_target == Some(view) {
             ui.add_space(7.0);
             egui::Frame::new()
-                .fill(pal::INPUT)
+                .fill(pal::INPUT())
                 .corner_radius(egui::CornerRadius::same(8))
                 .inner_margin(egui::Margin::symmetric(10, 7))
                 .show(ui, |ui| {
@@ -457,8 +465,8 @@ impl App {
         if self.delete_layer_confirm == Some(view) {
             ui.add_space(7.0);
             egui::Frame::new()
-                .fill(pal::RED.gamma_multiply(0.12))
-                .stroke(egui::Stroke::new(1.0_f32, pal::RED.gamma_multiply(0.55)))
+                .fill(pal::RED().gamma_multiply(0.12))
+                .stroke(egui::Stroke::new(1.0_f32, pal::RED().gamma_multiply(0.55)))
                 .corner_radius(egui::CornerRadius::same(8))
                 .inner_margin(egui::Margin::symmetric(10, 7))
                 .show(ui, |ui| {
@@ -468,10 +476,10 @@ impl App {
                                 "Remove ‘{}’? Layer references will be renumbered in this draft.",
                                 self.layer_name(view)
                             ))
-                            .color(pal::TEXT),
+                            .color(pal::TEXT()),
                         );
                         if ui
-                            .button(RichText::new("Remove").color(Color32::WHITE))
+                            .button(RichText::new("Remove").color(pal::TEXT()))
                             .clicked()
                         {
                             self.remove_layer(view);
@@ -496,26 +504,26 @@ impl App {
         if self.layout.is_none() {
             ui.add_space(48.0);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("⌨").size(46.0).color(pal::TEXT_DIM));
+                ui.label(RichText::new("⌨").size(46.0).color(pal::TEXT_DIM()));
                 ui.add_space(10.0);
                 if let Some(error) = &self.layout_error {
                     ui.label(
                         RichText::new("Keyboard layout unavailable")
                             .strong()
                             .size(18.0)
-                            .color(pal::TEXT),
+                            .color(pal::TEXT()),
                     );
                     ui.add_space(6.0);
                     ui.label(
                         RichText::new(error)
                             .size(12.0)
-                            .color(pal::RED),
+                            .color(pal::RED()),
                     );
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new("Voyager is connected. Layout data is unavailable.")
                             .size(11.5)
-                            .color(pal::TEXT_DIM),
+                            .color(pal::TEXT_DIM()),
                     );
                 } else if self.connected.is_some() {
                     ui.label(
@@ -534,7 +542,7 @@ impl App {
                         })
                         .strong()
                         .size(18.0)
-                        .color(pal::TEXT),
+                        .color(pal::TEXT()),
                     );
                     ui.add_space(6.0);
                     ui.label(
@@ -552,20 +560,20 @@ impl App {
                             "Loading layout…"
                         })
                         .size(12.5)
-                        .color(pal::TEXT_MUTED),
+                        .color(pal::TEXT_MUTED()),
                     );
                 } else {
                     ui.label(
                         RichText::new("No keyboard connected")
                             .strong()
                             .size(18.0)
-                            .color(pal::TEXT),
+                            .color(pal::TEXT()),
                     );
                     ui.add_space(6.0);
                     ui.label(
                         RichText::new("Connect Voyager and quit Keymapp. Saved layouts are available offline.")
                             .size(12.5)
-                            .color(pal::TEXT_MUTED),
+                            .color(pal::TEXT_MUTED()),
                     );
                 }
                 if self.device_state_kind() == DeviceStateKind::MissingFirmwareState
@@ -611,8 +619,8 @@ impl App {
         // sheen + shadow, so it reads as the main object.
         let clicked = {
             let frame = egui::Frame::new()
-                .fill(pal::CARD)
-                .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+                .fill(pal::CARD())
+                .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
                 .corner_radius(egui::CornerRadius::same(14))
                 .inner_margin(egui::Margin::symmetric(14, 16))
                 .shadow(egui::epaint::Shadow {
@@ -801,7 +809,7 @@ impl App {
 
         let pos = self.geometry().keys[i].layout_pos as usize;
         let staged = self.key_edits.get(&(view, i)).cloned();
-        let key_col = self.layout_glow(view, i).unwrap_or(pal::VIOLET);
+        let key_col = self.layout_glow(view, i).unwrap_or(pal::VIOLET());
         let combo_summaries = self.combo_summaries_for_key(view, i);
 
         // Inspector header: identity first, local draft state second. Build
@@ -810,15 +818,15 @@ impl App {
         let staged_dance = self.key_dances.contains_key(&(view, i));
         ui.add_space(2.0);
         egui::Frame::new()
-            .fill(pal::CARD)
-            .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+            .fill(pal::CARD())
+            .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
             .corner_radius(egui::CornerRadius::same(9))
             .inner_margin(egui::Margin::symmetric(12, 6))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
                     egui::Frame::new()
-                        .fill(pal::INPUT)
+                        .fill(pal::INPUT())
                         .stroke(egui::Stroke::new(2.0_f32, key_col))
                         .corner_radius(egui::CornerRadius::same(7))
                         .inner_margin(egui::Margin::symmetric(9, 3))
@@ -831,14 +839,14 @@ impl App {
                                 })
                                 .size(16.0)
                                 .strong()
-                                .color(pal::TEXT),
+                                .color(pal::TEXT()),
                             );
                         });
                     ui.add_space(6.0);
                     ui.label(
                         RichText::new(format!("{} · key {i}", self.layer_name(view)))
                             .size(12.5)
-                            .color(pal::TEXT_MUTED),
+                            .color(pal::TEXT_MUTED()),
                     );
                     let assigned = self
                         .editing_key(view, i)
@@ -848,19 +856,19 @@ impl App {
                         RichText::new(assigned)
                             .strong()
                             .size(13.0)
-                            .color(pal::VIOLET_HI),
+                            .color(pal::VIOLET_HI()),
                     );
                 });
                 ui.add_space(3.0);
                 ui.horizontal_wrapped(|ui| {
                     if staged_dance {
                         ui.colored_label(
-                            pal::AMBER,
+                            pal::AMBER(),
                             format!("Pending · tap dance · firmware position {pos}"),
                         );
                     } else if let Some(sc) = &staged {
                         ui.colored_label(
-                            pal::AMBER,
+                            pal::AMBER(),
                             format!(
                                 "Pending · {} · firmware position {pos}",
                                 sc.replace('\n', " → ")
@@ -870,7 +878,7 @@ impl App {
                         ui.label(
                             RichText::new(format!("Effective action · {preview}"))
                                 .size(11.5)
-                                .color(pal::TEXT_DIM),
+                                .color(pal::TEXT_DIM()),
                         );
                     }
                     if (staged_dance || staged.is_some()) && self.assignments_available() {
@@ -888,15 +896,18 @@ impl App {
         if !combo_summaries.is_empty() {
             ui.add_space(6.0);
             egui::Frame::new()
-                .fill(pal::CARD)
-                .stroke(egui::Stroke::new(1.0_f32, pal::AMBER.gamma_multiply(0.55)))
+                .fill(pal::CARD())
+                .stroke(egui::Stroke::new(
+                    1.0_f32,
+                    pal::AMBER().gamma_multiply(0.55),
+                ))
                 .corner_radius(egui::CornerRadius::same(8))
                 .inner_margin(egui::Margin::symmetric(10, 6))
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(pal::AMBER, "◆ COMBO");
+                        ui.colored_label(pal::AMBER(), "◆ COMBO");
                         for summary in &combo_summaries {
-                            ui.label(RichText::new(summary).strong().color(pal::TEXT));
+                            ui.label(RichText::new(summary).strong().color(pal::TEXT()));
                         }
                     });
                 });
@@ -907,10 +918,10 @@ impl App {
         // Each gesture owns its controls; key-level appearance stays with the
         // primary action instead of becoming another spreadsheet column.
         if !self.assignments_available() {
-            ui.colored_label(pal::AMBER, "Key editing requires a known firmware state.");
+            ui.colored_label(pal::AMBER(), "Key editing requires a known firmware state.");
         } else if !self.assignment_editable(view, i) {
             ui.colored_label(
-                pal::AMBER,
+                pal::AMBER(),
                 "Keyjitsu can’t edit this Oryx action directly. Reset clears all actions for this key on this layer.",
             );
             if ui
@@ -929,7 +940,7 @@ impl App {
             RichText::new("ACTIONS")
                 .strong()
                 .size(10.5)
-                .color(pal::TEXT_DIM),
+                .color(pal::TEXT_DIM()),
         );
         ui.add_space(3.0);
         ui.vertical(|ui| {
@@ -940,8 +951,8 @@ impl App {
                     continue;
                 }
                 egui::Frame::new()
-                    .fill(pal::CARD)
-                    .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+                    .fill(pal::CARD())
+                    .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
                     .corner_radius(egui::CornerRadius::same(9))
                     .inner_margin(egui::Margin::symmetric(10, 8))
                     .show(ui, |ui| {
@@ -958,7 +969,7 @@ impl App {
                                     RichText::new(SLOT_LABELS[slot])
                                         .size(12.0)
                                         .strong()
-                                        .color(pal::TEXT),
+                                        .color(pal::TEXT()),
                                 );
                             });
 
@@ -967,7 +978,7 @@ impl App {
                         // tapped in order when the gesture fires; each step gets its
                         // own chip so it can be changed or removed on its own.
                         ui.add_space(5.0);
-                        ui.label(RichText::new("Binding").size(10.0).color(pal::TEXT_DIM));
+                        ui.label(RichText::new("Binding").size(10.0).color(pal::TEXT_DIM()));
                         let steps: Vec<String> = match &self.edit_slots[slot] {
                             Some(c) => c.split('\n').map(str::to_string).collect(),
                             None => Vec::new(),
@@ -976,10 +987,10 @@ impl App {
                         ui.horizontal_wrapped(|ui| {
                             if steps.is_empty() {
                                 let chip_btn = egui::Button::new(
-                                    RichText::new("- pick…").size(13.0).color(pal::TEXT),
+                                    RichText::new("- pick…").size(13.0).color(pal::TEXT()),
                                 )
-                                .fill(pal::INPUT)
-                                .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+                                .fill(pal::INPUT())
+                                .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
                                 .min_size(egui::vec2(96.0, 22.0));
                                 if ui
                                     .add_enabled(assignment_editable, chip_btn)
@@ -996,16 +1007,16 @@ impl App {
                                 for (step_i, s) in steps.iter().enumerate() {
                                     if step_i > 0 {
                                         ui.label(
-                                            RichText::new("then").size(10.5).color(pal::TEXT_DIM),
+                                            RichText::new("then").size(10.5).color(pal::TEXT_DIM()),
                                         );
                                     }
                                     let chip_btn = egui::Button::new(
                                         RichText::new(self.slot_chip_label(s))
                                             .size(13.0)
-                                            .color(pal::TEXT),
+                                            .color(pal::TEXT()),
                                     )
-                                    .fill(pal::INPUT)
-                                    .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+                                    .fill(pal::INPUT())
+                                    .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
                                     .min_size(egui::vec2(80.0, 22.0));
                                     if ui
                                         .add_enabled(assignment_editable, chip_btn)
@@ -1060,13 +1071,15 @@ impl App {
                                 RichText::new("APPEARANCE")
                                     .strong()
                                     .size(10.0)
-                                    .color(pal::TEXT_DIM),
+                                    .color(pal::TEXT_DIM()),
                             );
                             ui.add_space(3.0);
                             self.ui_key_glow(ui, view, i);
                             // On-press effect (key-level): built-ins + ★ sequences.
                             ui.vertical(|ui| {
-                                ui.label(RichText::new("On press").size(10.0).color(pal::TEXT_DIM));
+                                ui.label(
+                                    RichText::new("On press").size(10.0).color(pal::TEXT_DIM()),
+                                );
                                 let mut fx = self.key_fx.get(&(view, i)).cloned().unwrap_or((
                                     FxTrigger::Press,
                                     PressEffect::None,
@@ -1177,7 +1190,7 @@ impl App {
                                 .add_enabled(
                                     assignment_editable,
                                     egui::Button::new(
-                                        RichText::new(label).size(10.5).color(pal::TEXT_DIM),
+                                        RichText::new(label).size(10.5).color(pal::TEXT_DIM()),
                                     )
                                     .small(),
                                 )
@@ -1226,7 +1239,7 @@ impl App {
             ui.label(
                 RichText::new("Tap + Hold · Dual-role key")
                     .size(10.5)
-                    .color(pal::TEXT_DIM),
+                    .color(pal::TEXT_DIM()),
             );
         }
 
@@ -1239,7 +1252,7 @@ impl App {
             self.open_assignment_picker(slot, target);
         }
         for w in warns {
-            ui.colored_label(pal::AMBER, RichText::new(w).size(11.0));
+            ui.colored_label(pal::AMBER(), RichText::new(w).size(11.0));
         }
 
         ui.add_space(4.0);
@@ -1266,9 +1279,9 @@ impl App {
                         ui.spinner();
                     }
                     let (icon, col) = match &self.build_result {
-                        Some(Ok(_)) => ("✓", pal::GREEN),
-                        Some(Err(_)) => ("✗", pal::RED),
-                        None => ("", pal::VIOLET_HI),
+                        Some(Ok(_)) => ("✓", pal::GREEN()),
+                        Some(Err(_)) => ("✗", pal::RED()),
+                        None => ("", pal::VIOLET_HI()),
                     };
                     if !icon.is_empty() {
                         ui.label(RichText::new(icon).strong().color(col));
@@ -1277,7 +1290,7 @@ impl App {
                         RichText::new(&self.build_phase)
                             .strong()
                             .size(15.0)
-                            .color(pal::TEXT),
+                            .color(pal::TEXT()),
                     );
                 });
                 ui.add_space(6.0);
@@ -1286,9 +1299,9 @@ impl App {
                     egui::ProgressBar::new(self.build_progress.clamp(0.0, 1.0))
                         .desired_height(10.0)
                         .fill(if self.build_result.as_ref().is_some_and(|r| r.is_err()) {
-                            pal::RED
+                            pal::RED()
                         } else {
-                            pal::VIOLET
+                            pal::VIOLET()
                         })
                         .animate(self.build_busy),
                 );
@@ -1298,11 +1311,11 @@ impl App {
                 if let Some(res) = self.build_result.clone() {
                     match res {
                         Ok(msg) => {
-                            ui.colored_label(pal::GREEN, RichText::new(msg).size(12.5));
+                            ui.colored_label(pal::GREEN(), RichText::new(msg).size(12.5));
                         }
                         Err(e) => {
                             ui.colored_label(
-                                pal::RED,
+                                pal::RED(),
                                 RichText::new(format!("Failed: {e}")).size(12.5),
                             );
                         }
@@ -1313,7 +1326,7 @@ impl App {
                 // Bootloader hint during the wait.
                 if matches!(self.flash_state, Some(FlashState::WaitingForBootloader)) {
                     ui.colored_label(
-                        pal::AMBER,
+                        pal::AMBER(),
                         "→ Press the small reset button on the Voyager now (don't unplug it).",
                     );
                     ui.add_space(6.0);
@@ -1324,8 +1337,8 @@ impl App {
                     .default_open(self.build_result.is_some())
                     .show(ui, |ui| {
                         egui::Frame::new()
-                            .fill(pal::BG)
-                            .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+                            .fill(pal::BG())
+                            .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
                             .corner_radius(egui::CornerRadius::same(6))
                             .inner_margin(egui::Margin::same(8))
                             .show(ui, |ui| {
@@ -1339,14 +1352,14 @@ impl App {
                                             let col = if line.contains('✗')
                                                 || line.to_lowercase().contains("error")
                                             {
-                                                pal::RED
+                                                pal::RED()
                                             } else if line.contains("[OK]") || line.contains('✓')
                                             {
-                                                pal::GREEN
+                                                pal::GREEN()
                                             } else if line.contains("Compiling") {
-                                                pal::TEXT_DIM
+                                                pal::TEXT_DIM()
                                             } else {
-                                                pal::TEXT_MUTED
+                                                pal::TEXT_MUTED()
                                             };
                                             ui.label(
                                                 RichText::new(line)
@@ -1373,7 +1386,7 @@ impl App {
                                     "Do not unplug the keyboard while firmware is being written.",
                                 )
                                 .size(11.0)
-                                .color(pal::TEXT_DIM),
+                                .color(pal::TEXT_DIM()),
                             );
                         } else if ui.button("✕ Cancel").clicked() {
                             self.build_cancel.store(true, Ordering::SeqCst);
@@ -1383,7 +1396,7 @@ impl App {
                     } else if ui
                         .add(
                             egui::Button::new(RichText::new("Close").color(Color32::WHITE))
-                                .fill(pal::VIOLET),
+                                .fill(pal::VIOLET()),
                         )
                         .clicked()
                     {
@@ -1697,7 +1710,7 @@ impl App {
                         ui.label(
                             RichText::new("Hold these, then press the key:")
                                 .size(12.0)
-                                .color(pal::TEXT_DIM),
+                                .color(pal::TEXT_DIM()),
                         );
                         ui.horizontal(|ui| {
                             ui.checkbox(&mut self.picker_combo_mods[0], "Ctrl");
@@ -1706,7 +1719,7 @@ impl App {
                             ui.checkbox(&mut self.picker_combo_mods[3], "Cmd/Win");
                         });
                         ui.add_space(6.0);
-                        ui.label(RichText::new("Base key").size(12.0).color(pal::TEXT_DIM));
+                        ui.label(RichText::new("Base key").size(12.0).color(pal::TEXT_DIM()));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.picker_combo_search)
                                 .hint_text("search a key…")
@@ -1750,7 +1763,7 @@ impl App {
                             ui.label(
                                 RichText::new(format!("{preview}  →  {code}"))
                                     .monospace()
-                                    .color(pal::TEXT),
+                                    .color(pal::TEXT()),
                             );
                             if ui
                                 .add(
@@ -1758,7 +1771,7 @@ impl App {
                                         RichText::new(format!("Assign {preview}"))
                                             .color(Color32::WHITE),
                                     )
-                                    .fill(pal::VIOLET),
+                                    .fill(pal::VIOLET()),
                                 )
                                 .clicked()
                             {
@@ -1942,7 +1955,7 @@ impl App {
                             ui.separator();
                             let custom = egui::Button::new(
                                 RichText::new(format!("⚡ Use custom code: {custom_code}"))
-                                    .color(pal::VIOLET_HI),
+                                    .color(pal::VIOLET_HI()),
                             );
                             if self
                                 .picker_selection

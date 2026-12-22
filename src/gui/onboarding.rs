@@ -44,7 +44,7 @@ impl App {
         ui.label(
             RichText::new("Manage your Voyager locally. No account required.")
                 .size(16.0)
-                .color(pal::TEXT_MUTED),
+                .color(pal::TEXT_MUTED()),
         );
         ui.add_space(18.0);
         let layer = self.device_layer(self.active_layer);
@@ -82,8 +82,8 @@ impl App {
 
     fn welcome_setup(&mut self, ui: &mut egui::Ui) {
         egui::Frame::new()
-            .fill(pal::CARD)
-            .stroke(egui::Stroke::new(1.0_f32, pal::BORDER))
+            .fill(pal::CARD())
+            .stroke(egui::Stroke::new(1.0_f32, pal::BORDER()))
             .corner_radius(16)
             .inner_margin(egui::Margin::same(24))
             .show(ui, |ui| {
@@ -97,7 +97,7 @@ impl App {
                         status_dot(ui, true);
                         ui.label(
                             RichText::new("Firmware tools ready")
-                                .color(pal::GREEN)
+                                .color(pal::GREEN())
                                 .strong(),
                         );
                     });
@@ -132,7 +132,7 @@ impl App {
                     let response = if self.env.is_ready() {
                         ui.add(
                             egui::Button::new(RichText::new(label).color(Color32::WHITE))
-                                .fill(pal::VIOLET),
+                                .fill(pal::VIOLET()),
                         )
                     } else {
                         ui.button(label)
