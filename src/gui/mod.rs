@@ -48,7 +48,8 @@ use eframe::egui::{self, Color32, ProgressBar, RichText};
 use std::time::Instant;
 
 use crate::config::{
-    self, AutolayerRule, GlowOverride, HAlign, PeekConfig, StagedDance, StagedEdit, VAlign,
+    self, AutolayerRule, GlowIndicator, GlowOverride, HAlign, KeyGlow, PeekConfig, StagedDance,
+    StagedEdit, VAlign,
 };
 use crate::firmware_state::{self, FirmwareDance, FirmwareEdit, FirmwareGlow, FirmwareState};
 use crate::geometry::{self, Geometry};
@@ -303,12 +304,13 @@ struct App {
     rename_layer_target: Option<u8>,
     rename_layer_name: String,
     delete_layer_confirm: Option<u8>,
-    glow_work: HashMap<(u8, usize), [u8; 3]>, // being edited
-    glow_saved: HashMap<(u8, usize), [u8; 3]>, // persisted snapshot
+    glow_work: HashMap<(u8, usize), KeyGlow>, // being edited
+    glow_saved: HashMap<(u8, usize), KeyGlow>, // persisted snapshot
     selected_key: Option<usize>,              // shown in the Layout inspector
     /// Which pending change the next "Review" click reveals (cycles).
     review_cursor: usize,
     edit_color: [u8; 3],
+    caps_lock_on: bool,
     sync_glow: bool,  // mirror the glow onto the physical keyboard
     needs_push: bool, // re-push colors on next frame
     show_flash: bool, // Flash section expanded in Live
@@ -373,13 +375,8 @@ struct App {
     picker_combo_mods: [bool; 4],
     picker_combo_base: Option<(&'static str, &'static str)>,
     picker_combo_search: String,
-    /// A slot's stored code can hold more than one step ("KC_A\nKC_B" -
-    /// "then press another key"), tapped in order when the gesture fires.
-    /// `Some(i)` while the picker is open to REPLACE step `i` of the
-    /// current slot (instead of the whole slot); `picker_append` while open
-    /// to ADD a new step at the end.
-    picker_step_index: Option<usize>,
-    picker_append: bool,
+    picker_target: PickerTarget,
+    picker_selection: PickerSelection,
 
     // Key behavior (tap/hold/one-shot)
 
@@ -1014,6 +1011,7 @@ impl App {
             glow_work: HashMap::new(),
             glow_saved: HashMap::new(),
             edit_color: [160, 90, 255],
+            caps_lock_on: false,
             sync_glow: false,
             needs_push: false,
             show_flash: false,
@@ -1024,8 +1022,8 @@ impl App {
             picker_combo_mods: [false; 4],
             picker_combo_base: None,
             picker_combo_search: String::new(),
-            picker_step_index: None,
-            picker_append: false,
+            picker_target: PickerTarget::Empty,
+            picker_selection: PickerSelection::default(),
             edit_synced: None,
             key_dances: HashMap::new(),
             build_rx: None,
@@ -1535,11 +1533,11 @@ impl App {
         let entries: Vec<_> = self
             .glow_work
             .iter()
-            .map(|(&(layer, key), &rgb)| GlowOverride {
+            .map(|(&(layer, key), &glow)| GlowOverride {
                 layout: hash.clone(),
                 layer,
                 key: key as u16,
-                rgb,
+                glow,
             })
             .collect();
         let saved = self.persist_config("saving glow profile draft", move |cfg| {
@@ -1557,6 +1555,8 @@ impl App {
 
     fn discard_glow(&mut self) {
         self.glow_work = self.glow_saved.clone();
+        self.edit_synced = None;
+        self.push_anim_base();
         if self.sync_glow {
             self.needs_push = true;
         }
@@ -1668,6 +1668,11 @@ impl App {
             env!("CARGO_PKG_VERSION"),
             self.connection_title()
         );
+        // Press on empty chrome (nothing claimed the click) drags the window,
+        // so it moves from anywhere, not only the title bar.
+        if ctx.input(|i| i.pointer.primary_pressed()) && !ctx.is_using_pointer() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
         if window_title != self.window_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(window_title.clone()));
             self.window_title = window_title;
@@ -2052,11 +2057,54 @@ impl App {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PickerTarget {
+    Empty,
+    Step(usize),
+    Append,
+}
+
+#[derive(Default)]
+struct PickerSelection {
+    current: Option<String>,
+    reveal: bool,
+}
+
+impl PickerSelection {
+    fn button(
+        &mut self,
+        ui: &mut egui::Ui,
+        button: egui::Button<'_>,
+        code: &str,
+    ) -> egui::Response {
+        let selected = self.current.as_deref() == Some(code);
+        let response = ui.add(button.selected(selected));
+        // Scroll once on opening. Later frames must leave manual scrolling alone.
+        if selected && self.reveal && !ui.is_sizing_pass() {
+            response.scroll_to_me_animation(
+                Some(egui::Align::Center),
+                egui::style::ScrollAnimation::none(),
+            );
+            self.reveal = false;
+        }
+        response
+    }
+}
+
 /// Render keycode choices and shortcut rows for the Assign picker.
-fn shortcut_pick_row(ui: &mut egui::Ui, keys: &str, desc: &str, pick: &mut Option<String>) {
+fn shortcut_pick_row(
+    ui: &mut egui::Ui,
+    keys: &str,
+    desc: &str,
+    selection: &mut PickerSelection,
+    pick: &mut Option<String>,
+) {
     match crate::shortcuts::to_qmk_code(keys) {
         Some(code) => {
-            if ui.button(format!("{keys} - {desc}")).clicked() {
+            if selection
+                .button(ui, egui::Button::new(format!("{keys} - {desc}")), &code)
+                .clicked()
+            {
                 *pick = Some(code);
             }
         }
@@ -2075,6 +2123,7 @@ fn keycode_grid(
     templated: bool,
     layer_arg: u8,
     layer_name: &str,
+    selection: &mut PickerSelection,
     pick: &mut Option<String>,
 ) {
     ui.horizontal_wrapped(|ui| {
@@ -2094,7 +2143,11 @@ fn keycode_grid(
                 k.label.to_string()
             };
             let btn = egui::Button::new(label).min_size(egui::vec2(58.0, 26.0));
-            if ui.add(btn).on_hover_text(&code).clicked() {
+            if selection
+                .button(ui, btn, &code)
+                .on_hover_text(&code)
+                .clicked()
+            {
                 *pick = Some(code);
             }
         }
@@ -2887,7 +2940,7 @@ mod state_composition_tests {
             layout: "target".into(),
             layer: 4,
             key: 1,
-            rgb: [1, 2, 3],
+            glow: [1, 2, 3].into(),
         });
         cfg.key_fx.push(config::KeyFx {
             layout: "target".into(),

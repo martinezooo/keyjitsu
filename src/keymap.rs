@@ -24,7 +24,7 @@ pub struct Edit {
 pub struct GlowEdit {
     pub layer: u8,
     pub led: usize,
-    pub rgb: [u8; 3],
+    pub glow: crate::config::KeyGlow,
 }
 
 /// One tap-dance to generate: on layer `layer`, position `position`, the key
@@ -100,6 +100,9 @@ fn action_stmts(code: &str) -> (String, String) {
             taps.push(' ');
         }
         return (taps.trim_end().to_string(), String::new());
+    }
+    if crate::keycodes::is_caps_word(code) {
+        return ("caps_word_toggle();".into(), String::new());
     }
     // Momentary-style: on at press, off at release.
     if let Some(n) = code.strip_prefix("MO(").and_then(|r| r.strip_suffix(')')) {
@@ -276,7 +279,11 @@ uint8_t dance_step(tap_dance_state_t *state) {
                 }
                 // The fast-double-tap arm only makes sense for plain keycodes,
                 // never a layer-switch family (they aren't register_code16-able).
-                if double_single && !is_layer_switch(c) && !c.contains('\n') {
+                if double_single
+                    && !is_layer_switch(c)
+                    && !crate::keycodes::is_caps_word(c)
+                    && !c.contains('\n')
+                {
                     fin.push_str(&format!("        case DOUBLE_SINGLE_TAP: tap_code16({c}); register_code16({c}); break;
 "));
                     rst.push_str(&format!(
@@ -576,7 +583,7 @@ fn split_braced_entries(inner: &str) -> Vec<String> {
     out
 }
 
-fn find_ledmap_layer_block(source: &str, layer: u8) -> Result<(usize, usize, usize)> {
+fn find_ledmap_layer_block(source: &str, layer: u8) -> Result<Option<(usize, usize, usize)>> {
     let map = source
         .find("const uint8_t PROGMEM ledmap")
         .ok_or_else(|| anyhow!("no Oryx ledmap in keymap.c"))?;
@@ -603,18 +610,33 @@ fn find_ledmap_layer_block(source: &str, layer: u8) -> Result<(usize, usize, usi
         };
         if after[..open_rel].contains('=') {
             let open = after_start + open_rel;
-            return Ok((idx, open + 1, matching_brace(source, open)?));
+            return Ok(Some((idx, open + 1, matching_brace(source, open)?)));
         }
         search_from = after_start;
     }
-    bail!("could not find ledmap layer [{layer}]")
+    Ok(None)
 }
 
 /// Patch persistent layer colors in the Oryx-generated `ledmap`.
 pub fn apply_glow(source: &str, edits: &[GlowEdit]) -> Result<String> {
+    use crate::config::GlowIndicator;
+
     let mut out = source.to_string();
+    let mut overlays = std::collections::BTreeMap::<u8, Vec<&GlowEdit>>::new();
     for edit in edits {
-        let (_, start, end) = find_ledmap_layer_block(&out, edit.layer)?;
+        // Leave the original LED row untouched for indicators, so a Normal
+        // state can use the layer's usual lighting on every frame.
+        if edit.glow.indicator.is_some() && edit.glow.normal_off && edit.glow.normal_on {
+            continue;
+        }
+        let row = find_ledmap_layer_block(&out, edit.layer)?;
+        let Some((_, start, end)) = row.filter(|_| edit.glow.indicator.is_none()) else {
+            if edit.led >= layer_key_count(&out, edit.layer)? {
+                bail!("LED {} is outside layer {}", edit.led, edit.layer);
+            }
+            overlays.entry(edit.layer).or_default().push(edit);
+            continue;
+        };
         let inner = &out[start..end];
         let mut entries = split_braced_entries(inner);
         if edit.led >= entries.len() {
@@ -627,10 +649,73 @@ pub fn apply_glow(source: &str, edits: &[GlowEdit]) -> Result<String> {
         }
         let slot = &entries[edit.led];
         let lead: String = slot.chars().take_while(|c| c.is_whitespace()).collect();
-        let hsv = rgb_to_hsv(edit.rgb);
+        let hsv = rgb_to_hsv(edit.glow.rgb);
         entries[edit.led] = format!("{lead}{{{},{},{}}}", hsv[0], hsv[1], hsv[2]);
         let rebuilt = entries.join(",");
         out.replace_range(start..end, &rebuilt);
+    }
+    if !overlays.is_empty() {
+        // Oryx omits layers without static colors. Apply only the edited LEDs
+        // after its default animation, inside the existing layer-lighting guard.
+        let indicators = out
+            .find("bool rgb_matrix_indicators_user(void)")
+            .ok_or_else(|| anyhow!("missing Oryx RGB indicators"))?;
+        let start = indicators
+            + out[indicators..]
+                .find('{')
+                .ok_or_else(|| anyhow!("missing RGB indicator body"))?;
+        let end = matching_brace(&out, start)?;
+        let switch = "switch (biton32(layer_state)) {";
+        let open = start
+            + out[start..end]
+                .find(switch)
+                .ok_or_else(|| anyhow!("missing Oryx layer color switch"))?
+            + switch.len()
+            - 1;
+        let close = matching_brace(&out, open)?;
+        let mut code = String::new();
+        for (layer, mut leds) in overlays {
+            leds.sort_by_key(|edit| edit.led);
+            code.push_str(&format!(
+                "\n    if (biton32(layer_state) == {layer}) {{\n      RGB kj_color;\n"
+            ));
+            for edit in leds {
+                let hsv = |rgb| {
+                    let [h, s, v] = rgb_to_hsv(rgb);
+                    format!("(HSV){{.h={h}, .s={s}, .v={v}}}")
+                };
+                let glow = edit.glow;
+                let condition = match glow.indicator {
+                    Some(GlowIndicator::CapsLock(_)) => "host_keyboard_led_state().caps_lock",
+                    Some(GlowIndicator::CapsWord(_)) => "is_caps_word_on()",
+                    None => "",
+                };
+                let (guard, color) = match (glow.override_color(false), glow.override_color(true)) {
+                    (Some(off), Some(on)) if off != on => {
+                        (None, format!("{condition} ? {} : {}", hsv(on), hsv(off)))
+                    }
+                    (Some(off), Some(_)) => (None, hsv(off)),
+                    (None, Some(on)) => (Some(condition.to_string()), hsv(on)),
+                    (Some(off), None) => (Some(format!("!{condition}")), hsv(off)),
+                    (None, None) => continue,
+                };
+                let indent = if let Some(test) = &guard {
+                    code.push_str(&format!("      if ({test}) {{\n"));
+                    "        "
+                } else {
+                    "      "
+                };
+                code.push_str(&format!(
+                    "{indent}kj_color = hsv_to_rgb_with_value({color});\n{indent}rgb_matrix_set_color({}, kj_color.r, kj_color.g, kj_color.b);\n",
+                    edit.led
+                ));
+                if guard.is_some() {
+                    code.push_str("      }\n");
+                }
+            }
+            code.push_str("    }");
+        }
+        out.insert_str(close + 1, &code);
     }
     Ok(out)
 }
@@ -757,7 +842,7 @@ pub fn remove_layer(source: &str, layer: u8) -> Result<String> {
 
     // Oryx stores per-layer LED colors in a parallel designated array. Keep
     // it structurally aligned with keymaps[] when it exists.
-    if let Ok((entry_start, _, entry_end)) = find_ledmap_layer_block(&out, layer) {
+    if let Ok(Some((entry_start, _, entry_end))) = find_ledmap_layer_block(&out, layer) {
         let line_start = out[..entry_start]
             .rfind('\n')
             .map(|index| index + 1)
@@ -782,6 +867,7 @@ pub fn remove_layer(source: &str, layer: u8) -> Result<String> {
             .filter_map(|old| {
                 find_ledmap_layer_block(&out, old)
                     .ok()
+                    .flatten()
                     .map(|(start, _, _)| (start, old))
             })
             .collect();
@@ -1129,12 +1215,81 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
             &[GlowEdit {
                 layer: 1,
                 led: 1,
-                rgb: [255, 0, 0],
+                glow: [255, 0, 0].into(),
             }],
         )
         .unwrap();
         assert!(out.contains("[0] = { {0,0,0}, {10,20,30}, {40,50,60} }"));
         assert!(out.contains("[1] = { {1,2,3}, {0,255,255}, {7,8,9} }"));
+    }
+
+    #[test]
+    fn glow_on_omitted_layer_preserves_other_leds_and_oryx_defaults() {
+        let src = format!(
+            "{SAMPLE}\n{}",
+            r#"
+const uint8_t PROGMEM ledmap[][RGB_MATRIX_LED_COUNT][3] = {
+    [1] = { {10,20,30} },
+};
+bool rgb_matrix_indicators_user(void) {
+  if (!keyboard_config.disable_layer_led) {
+    switch (biton32(layer_state)) {
+      case 1: set_layer_color(1); break;
+      default: break;
+    }
+  }
+  return true;
+}"#
+        );
+        let edit = GlowEdit {
+            layer: 0,
+            led: 1,
+            glow: [255, 0, 0].into(),
+        };
+        let out = apply_glow(&src, &[edit]).unwrap();
+        assert!(out.contains("[1] = { {10,20,30} }"));
+        assert!(out.contains("default: break;\n    }\n    if (biton32(layer_state) == 0)"));
+        assert!(out.contains(".h=0, .s=255, .v=255"));
+        assert!(out.contains("rgb_matrix_set_color(1, kj_color.r, kj_color.g, kj_color.b)"));
+        assert_eq!(out.matches("rgb_matrix_set_color(").count(), 1);
+        assert!(apply_glow(&src, &[GlowEdit { led: 9, ..edit }]).is_err());
+        assert!(apply_glow(&src, &[GlowEdit { layer: 2, ..edit }]).is_err());
+
+        // Both a sparse layer and an existing static LED row can host a
+        // status indicator. Leave the original matrix and bindings intact.
+        use crate::config::{GlowIndicator, KeyGlow};
+        let mut lock = edit;
+        lock.glow = KeyGlow {
+            rgb: [0; 3],
+            indicator: Some(GlowIndicator::CapsLock([255, 0, 0])),
+            ..KeyGlow::default()
+        };
+        let word = GlowEdit {
+            layer: 1,
+            led: 0,
+            glow: KeyGlow {
+                rgb: [0; 3],
+                indicator: Some(GlowIndicator::CapsWord([0, 255, 0])),
+                ..KeyGlow::default()
+            },
+        };
+        let out = apply_glow(&src, &[word, lock]).unwrap();
+        assert_eq!(out, apply_glow(&src, &[lock, word]).unwrap());
+        assert!(out.contains("host_keyboard_led_state().caps_lock ? (HSV){.h=0, .s=255, .v=255} : (HSV){.h=0, .s=0, .v=0}"));
+        assert!(out.contains("is_caps_word_on() ? (HSV){.h=85, .s=255, .v=255}"));
+        assert!(out.contains("[1] = { {10,20,30} }"));
+        assert!(out.contains(SAMPLE));
+
+        lock.glow.normal_off = true;
+        let mut word = word;
+        word.glow.normal_on = true;
+        let out = apply_glow(&src, &[lock, word]).unwrap();
+        assert!(out.contains("if (host_keyboard_led_state().caps_lock) {"));
+        assert!(out.contains("if (!is_caps_word_on()) {"));
+        assert!(out.contains("[1] = { {10,20,30} }"));
+        assert_eq!(out.matches("rgb_matrix_set_color(").count(), 2);
+        lock.glow.normal_on = true;
+        assert_eq!(apply_glow(&src, &[lock]).unwrap(), src);
     }
 
     #[test]
@@ -1144,7 +1299,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
             &[GlowEdit {
                 layer: 0,
                 led: 0,
-                rgb: [255, 255, 255]
+                glow: [255, 255, 255].into()
             }]
         )
         .is_err());
@@ -1156,7 +1311,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
             &[GlowEdit {
                 layer: 0,
                 led: 2,
-                rgb: [255, 255, 255]
+                glow: [255, 255, 255].into()
             }]
         )
         .is_err());
@@ -1407,6 +1562,10 @@ tap_dance_action_t tap_dance_actions[] = {{
 
     #[test]
     fn action_stmts_variants() {
+        assert_eq!(
+            action_stmts("CW_TOGG"),
+            ("caps_word_toggle();".into(), String::new())
+        );
         assert_eq!(
             action_stmts("MO(2)"),
             ("layer_on(2);".into(), "layer_off(2);".into())

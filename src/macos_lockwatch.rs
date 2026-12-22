@@ -11,8 +11,6 @@
 //! lock (login window is always usable), re-disable on unlock. The callbacks
 //! no-op unless a guard is actually engaged, so this is safe to install once
 //! and leave running regardless of the guard toggle.
-#![cfg(target_os = "macos")]
-
 use core::ffi::c_void;
 
 use objc2_foundation::NSString;

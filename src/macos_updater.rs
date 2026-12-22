@@ -1,8 +1,6 @@
 //! macOS updater: stage a release archive, verify Apple's Developer ID and
 //! notarization, then replace the app from a detached signed helper after quit.
 //! Never overwrites a running app or installs an unsigned downloaded archive.
-#![cfg(target_os = "macos")]
-
 use anyhow::{bail, ensure, Context, Result};
 use std::fs;
 use std::io::{Read, Write};

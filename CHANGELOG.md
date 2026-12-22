@@ -5,6 +5,19 @@ All notable changes to Keyjitsu are documented here. This project follows
 
 ## [Unreleased]
 
+## [0.10.0-beta.11]
+
+### Added
+- Drag the window from empty areas and reopen it from the macOS Dock.
+- Copy and paste key colours or enter a six-digit hex value.
+- Highlight the current binding in Assign and search for shortcuts by multiple words.
+- Set separate Caps Lock and Caps Word colours for each state. Turn off Live glow to see Caps Word on the keyboard after flashing.
+- Reset an unsupported Oryx assignment without clearing its lighting.
+
+### Fixed
+- Build Voyager layouts that use Navigator or omit layers from the LED map.
+- Fix menu bar initialization in macOS debug builds. Closing the window still keeps Keyjitsu running in the background. Use Quit Keyjitsu in the menu bar to exit.
+
 ## [0.10.0-beta.10]
 
 ### Added

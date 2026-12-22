@@ -4,8 +4,6 @@
 //! bridged into the egui update loop with tiny atomic flags, so AppKit never
 //! mutates `App` state directly.
 
-#![cfg(target_os = "macos")]
-
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
@@ -55,7 +53,51 @@ pub fn install(ctx: eframe::egui::Context) {
         if !item.is_null() {
             slot.set(item);
         }
+        unsafe { install_dock_reopen() };
     });
+}
+
+/// Dock icon click. AppKit only restores a minimized window by itself when the
+/// app has no visible windows, and the minimap overlay counts as one. Handle
+/// the reopen event to restore the minimized main window in that case.
+extern "C" fn reopen_action(
+    _this: &AnyObject,
+    _cmd: Sel,
+    app: *mut AnyObject,
+    _has_visible_windows: Bool,
+) -> Bool {
+    OPEN_REQUESTED.store(true, Ordering::Release);
+    wake();
+    // Un-minimize natively too: a minimized window may not be running frames.
+    autoreleasepool(|_| unsafe {
+        let windows: Id = msg_send![app, windows];
+        let count: usize = msg_send![windows, count];
+        for i in 0..count {
+            let window: Id = msg_send![windows, objectAtIndex: i];
+            let minimized: Bool = msg_send![window, isMiniaturized];
+            if minimized.as_bool() {
+                let _: () = msg_send![window, deminiaturize: std::ptr::null_mut::<AnyObject>()];
+            }
+        }
+    });
+    Bool::YES
+}
+
+unsafe fn install_dock_reopen() {
+    let app: Id = msg_send![class!(NSApplication), sharedApplication];
+    let delegate: Id = msg_send![app, delegate];
+    if delegate.is_null() {
+        return;
+    }
+    let class: *const AnyClass = (*delegate).class();
+    type ReopenAction = extern "C" fn(&AnyObject, Sel, *mut AnyObject, Bool) -> Bool;
+    // No-op if the delegate ever gains its own implementation.
+    objc2::ffi::class_addMethod(
+        class.cast_mut(),
+        sel!(applicationShouldHandleReopen:hasVisibleWindows:),
+        std::mem::transmute::<ReopenAction, objc2::runtime::Imp>(reopen_action),
+        c"B@:@B".as_ptr(),
+    );
 }
 
 pub fn take_requests() -> Requests {
@@ -163,7 +205,7 @@ unsafe fn set_checked(item: Id, checked: bool) {
 unsafe fn build_status_item() -> Id {
     let bytes: Id = msg_send![
         class!(NSData),
-        dataWithBytes: ICON_BYTES.as_ptr(),
+        dataWithBytes: ICON_BYTES.as_ptr().cast::<std::ffi::c_void>(),
         length: ICON_BYTES.len()
     ];
     if bytes.is_null() {
@@ -222,4 +264,9 @@ unsafe fn build_status_item() -> Id {
     // this process-lifetime object or macOS removes the icon again.
     let _: Id = msg_send![item, retain];
     item
+}
+
+#[cfg(test)]
+pub(crate) fn request_open_for_test() {
+    OPEN_REQUESTED.store(true, Ordering::Release);
 }

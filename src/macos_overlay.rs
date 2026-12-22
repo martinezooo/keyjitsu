@@ -3,7 +3,6 @@
 //! CATextLayers for legends). No app bundle needed - we run the AppKit event
 //! pump by hand from the CLI process.
 
-#![cfg(target_os = "macos")]
 #![allow(non_snake_case)]
 
 use objc2::encode::{Encoding, RefEncode};
