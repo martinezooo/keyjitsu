@@ -265,3 +265,8 @@ unsafe fn build_status_item() -> Id {
     let _: Id = msg_send![item, retain];
     item
 }
+
+#[cfg(test)]
+pub(crate) fn request_open_for_test() {
+    OPEN_REQUESTED.store(true, Ordering::Release);
+}

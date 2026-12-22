@@ -722,10 +722,14 @@ fn first_run_restart_check() {
 
 #[test]
 #[ignore = "GUI integration; requires an empty disposable HOME"]
-fn main_window_close_quits_except_during_firmware_write() {
+fn main_window_close_respects_background_and_flash() {
     disposable_home();
     let mut ui = Harness::new(no_device());
-    for writing in [false, true, false] {
+    for (writing, quit) in [(false, false), (true, false), (true, true), (false, true)] {
+        #[cfg(target_os = "macos")]
+        {
+            ui.app.tray_quit_armed = quit;
+        }
         ui.app.flash_state = writing.then_some(FlashState::Working {
             phase: "Writing firmware",
             fraction: 0.5,
@@ -742,12 +746,26 @@ fn main_window_close_quits_except_during_firmware_write() {
             .push(egui::ViewportEvent::Close);
         let output = ui.ctx.run(input, |ctx| ui.app.update_frame(ctx));
         let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+        let hide = cfg!(target_os = "macos") && (!quit || writing);
         assert_eq!(
             commands.contains(&egui::ViewportCommand::CancelClose),
-            writing
+            hide || writing
         );
-        assert!(!commands.contains(&egui::ViewportCommand::Visible(false)));
-        assert_eq!(ui.app.flash_close_blocked, writing);
+        assert_eq!(
+            commands.contains(&egui::ViewportCommand::Visible(false)),
+            hide
+        );
+        assert_eq!(ui.app.flash_close_blocked, writing && !hide);
+        #[cfg(target_os = "macos")]
+        if hide {
+            assert!(!ui.app.tray_quit_armed);
+            crate::macos_status::request_open_for_test();
+            let reopened = ui.frame(vec![]);
+            let commands = &reopened.viewport_output[&egui::ViewportId::ROOT].commands;
+            assert!(commands.contains(&egui::ViewportCommand::Visible(true)));
+            assert!(commands.contains(&egui::ViewportCommand::Minimized(false)));
+            assert!(commands.contains(&egui::ViewportCommand::Focus));
+        }
     }
 }
 
@@ -1327,4 +1345,30 @@ fn release_editor_build_reconnect_and_restore() {
         ui.app.geometry().keys[key].layout_pos
     )).unwrap();
     println!("RELEASE_EDITOR_RECONNECT_PASS (simulated USB events; no hardware flash)");
+}
+
+#[test]
+#[ignore = "GUI integration; requires an empty disposable HOME"]
+fn drag_only_from_empty_area() {
+    disposable_home();
+    let mut ui = Harness::new(no_device());
+    let output = ui.settle();
+    let button = find_text(&output, ui.screen, "Continue with limited functionality").unwrap();
+    for (pos, drag) in [(egui::pos2(5., 5.), true), (button, false)] {
+        ui.frame(vec![InputEvent::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let frame = ui.frame(vec![InputEvent::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+            let commands = &frame.viewport_output[&egui::ViewportId::ROOT].commands;
+            assert_eq!(
+                commands.contains(&egui::ViewportCommand::StartDrag),
+                drag && pressed
+            );
+        }
+    }
+    assert!(!ui.app.show_welcome);
 }
