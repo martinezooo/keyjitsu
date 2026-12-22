@@ -575,10 +575,10 @@ impl App {
             self.custom_layers.clone(),
             self.glow_work
                 .iter()
-                .map(|(&(layer, key), &rgb)| FirmwareGlow {
+                .map(|(&(layer, key), &glow)| FirmwareGlow {
                     layer,
                     key: key as u16,
-                    rgb,
+                    glow,
                 })
                 .collect(),
         ))
@@ -597,7 +597,7 @@ impl App {
             self.glow_work = profile
                 .glow
                 .iter()
-                .map(|g| ((g.layer, g.key as usize), g.rgb))
+                .map(|g| ((g.layer, g.key as usize), g.glow))
                 .collect();
         } else {
             self.removed_layers = self
@@ -722,11 +722,11 @@ impl App {
             glow_overrides: self
                 .glow_work
                 .iter()
-                .map(|(&(layer, key), &rgb)| GlowOverride {
+                .map(|(&(layer, key), &glow)| GlowOverride {
                     layout: hash.clone(),
                     layer,
                     key: key as u16,
-                    rgb,
+                    glow,
                 })
                 .collect(),
             key_fx: self
@@ -1063,7 +1063,7 @@ impl App {
             let work = profile
                 .glow
                 .iter()
-                .map(|g| ((g.layer, g.key as usize), g.rgb))
+                .map(|g| ((g.layer, g.key as usize), g.glow))
                 .collect::<HashMap<_, _>>();
             self.layout_hash = Some(hash.to_string());
             self.glow_saved = work.clone();
@@ -1074,7 +1074,7 @@ impl App {
             return;
         }
         let cfg = config::load();
-        let device: HashMap<(u8, usize), [u8; 3]> = self
+        let device: HashMap<(u8, usize), KeyGlow> = self
             .firmware_state
             .as_ref()
             .filter(|state| state.layout_hash == hash)
@@ -1082,15 +1082,15 @@ impl App {
                 state
                     .glow
                     .iter()
-                    .map(|g| ((g.layer, g.key as usize), g.rgb))
+                    .map(|g| ((g.layer, g.key as usize), g.glow))
                     .collect()
             })
             .unwrap_or_default();
-        let draft: HashMap<(u8, usize), [u8; 3]> = cfg
+        let draft: HashMap<(u8, usize), KeyGlow> = cfg
             .glow_overrides
             .iter()
             .filter(|o| o.layout == hash)
-            .map(|o| ((o.layer, o.key as usize), o.rgb))
+            .map(|o| ((o.layer, o.key as usize), o.glow))
             .collect();
         let has_explicit_draft = cfg.glow_draft_layouts.iter().any(|layout| layout == hash)
             || cfg.glow_overrides.iter().any(|entry| entry.layout == hash);
@@ -1103,14 +1103,14 @@ impl App {
         }
     }
 
-    pub(super) fn device_glow_map(&self) -> HashMap<(u8, usize), [u8; 3]> {
+    pub(super) fn device_glow_map(&self) -> HashMap<(u8, usize), KeyGlow> {
         self.firmware_state
             .as_ref()
             .map(|state| {
                 state
                     .glow
                     .iter()
-                    .map(|g| ((g.layer, g.key as usize), g.rgb))
+                    .map(|g| ((g.layer, g.key as usize), g.glow))
                     .collect()
             })
             .unwrap_or_default()
@@ -1134,7 +1134,12 @@ impl App {
             .map(|i| {
                 self.glow_work
                     .get(&(layer, i))
-                    .map(|c| Color32::from_rgb(c[0], c[1], c[2]))
+                    .and_then(|glow| {
+                        let active = self.caps_lock_on
+                            && matches!(glow.indicator, Some(GlowIndicator::CapsLock(_)));
+                        glow.override_color(active)
+                    })
+                    .map(|[r, g, b]| Color32::from_rgb(r, g, b))
                     .or_else(|| self.layout_glow(layer, i))
             })
             .collect()
@@ -1142,7 +1147,7 @@ impl App {
 
     pub(super) fn current_key_srgb(&self, layer: u8, key: usize) -> [u8; 3] {
         if let Some(c) = self.glow_work.get(&(layer, key)) {
-            *c
+            c.rgb
         } else if let Some(c) = self.layout_glow(layer, key) {
             [c.r(), c.g(), c.b()]
         } else {
@@ -1150,8 +1155,8 @@ impl App {
         }
     }
 
-    pub(super) fn set_glow(&mut self, layer: u8, key: usize, rgb: [u8; 3]) {
-        self.glow_work.insert((layer, key), rgb);
+    pub(super) fn set_glow(&mut self, layer: u8, key: usize, glow: KeyGlow) {
+        self.glow_work.insert((layer, key), glow);
         if self.sync_glow && layer == self.active_layer {
             self.needs_push = true;
         }

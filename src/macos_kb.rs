@@ -14,13 +14,22 @@
 //!      previous run left it behind, and
 //!   2. [`force_restore_if_active`] lets a signal handler restore on SIGTERM/INT.
 
-#![cfg(target_os = "macos")]
-
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{bail, Result};
+
+/// Read the combined session flags, including changes from other keyboards.
+pub fn caps_lock_on() -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceFlagsState(state_id: i32) -> u64;
+    }
+    const COMBINED_SESSION: i32 = 0;
+    const ALPHA_SHIFT: u64 = 1 << 16;
+    unsafe { CGEventSourceFlagsState(COMBINED_SESSION) & ALPHA_SHIFT != 0 }
+}
 
 /// Matches the internal keyboard/trackpad. UserKeyMapping only touches keyboard
 /// usages, so the trackpad is unaffected.

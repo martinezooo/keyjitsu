@@ -2,9 +2,29 @@
 //! for the key picker. Layer entries use `{n}` as a placeholder for a layer
 //! number the UI fills in (e.g. `MO({n})` → `MO(2)`).
 
+#[derive(Clone, Copy)]
 pub struct KeyDef {
     pub code: &'static str,
     pub label: &'static str,
+    aliases: &'static [&'static str],
+}
+
+impl KeyDef {
+    /// The picker supplies a lower-case query. Also accept "capslock" and "capsword".
+    pub fn matches_query(&self, query: &str) -> bool {
+        let label = self.label.to_lowercase();
+        label.contains(query)
+            || self.code.to_lowercase().contains(query)
+            || self
+                .aliases
+                .iter()
+                .any(|alias| alias.to_ascii_lowercase().contains(query))
+            || label.replace(' ', "").contains(query)
+    }
+}
+
+pub fn is_caps_word(code: &str) -> bool {
+    matches!(code, "CW_TOGG" | "QK_CAPS_WORD_TOGGLE")
 }
 
 pub struct Category {
@@ -15,12 +35,35 @@ pub struct Category {
 }
 
 macro_rules! k {
-    ($code:literal, $label:literal) => {
+    ($code:literal, $label:literal $(, $alias:literal)*) => {
         KeyDef {
             code: $code,
             label: $label,
+            aliases: &[$($alias),*],
         }
     };
+}
+
+/// Resolve a stored binding without changing its spelling in the user's draft.
+/// Match codes, not display labels (e.g. top-row and numpad digits look alike).
+pub fn find_binding(code: &str) -> Option<(usize, &'static KeyDef, Option<u8>)> {
+    for (index, category) in CATALOG.iter().enumerate() {
+        for key in category.keys {
+            if key.code == code || key.aliases.contains(&code) {
+                return Some((index, key, None));
+            }
+            if let Some((prefix, suffix)) = key.code.split_once("{n}") {
+                if let Some(layer) = code
+                    .strip_prefix(prefix)
+                    .and_then(|rest| rest.strip_suffix(suffix))
+                    .and_then(|n| n.parse::<u8>().ok())
+                {
+                    return Some((index, key, Some(layer)));
+                }
+            }
+        }
+    }
+    None
 }
 
 pub const CATALOG: &[Category] = &[
@@ -76,17 +119,17 @@ pub const CATALOG: &[Category] = &[
         name: "Symbols",
         templated: false,
         keys: &[
-            k!("KC_MINUS", "-"),
-            k!("KC_EQUAL", "="),
-            k!("KC_LBRC", "["),
-            k!("KC_RBRC", "]"),
-            k!("KC_BSLS", "\\"),
-            k!("KC_SCLN", ";"),
-            k!("KC_QUOTE", "'"),
-            k!("KC_GRAVE", "`"),
-            k!("KC_COMMA", ","),
+            k!("KC_MINUS", "-", "KC_MINS"),
+            k!("KC_EQUAL", "=", "KC_EQL"),
+            k!("KC_LBRC", "[", "KC_LEFT_BRACKET"),
+            k!("KC_RBRC", "]", "KC_RIGHT_BRACKET"),
+            k!("KC_BSLS", "\\", "KC_BACKSLASH"),
+            k!("KC_SCLN", ";", "KC_SEMICOLON"),
+            k!("KC_QUOTE", "'", "KC_QUOT"),
+            k!("KC_GRAVE", "`", "KC_GRV"),
+            k!("KC_COMMA", ",", "KC_COMM"),
             k!("KC_DOT", "."),
-            k!("KC_SLASH", "/"),
+            k!("KC_SLASH", "/", "KC_SLSH"),
             k!("KC_EXLM", "!"),
             k!("KC_AT", "@"),
             k!("KC_HASH", "#"),
@@ -114,23 +157,24 @@ pub const CATALOG: &[Category] = &[
         name: "Navigation",
         templated: false,
         keys: &[
-            k!("KC_ESCAPE", "Esc"),
+            k!("KC_ESCAPE", "Esc", "KC_ESC"),
             k!("KC_TAB", "Tab"),
-            k!("KC_SPACE", "Space"),
-            k!("KC_ENTER", "Enter"),
-            k!("KC_BSPC", "Bksp"),
-            k!("KC_DELETE", "Del"),
-            k!("KC_INSERT", "Ins"),
+            k!("KC_SPACE", "Space", "KC_SPC"),
+            k!("KC_ENTER", "Enter", "KC_ENT"),
+            k!("KC_BSPC", "Bksp", "KC_BACKSPACE"),
+            k!("KC_DELETE", "Del", "KC_DEL"),
+            k!("KC_INSERT", "Ins", "KC_INS"),
             k!("KC_HOME", "Home"),
             k!("KC_END", "End"),
-            k!("KC_PAGE_UP", "PgUp"),
-            k!("KC_PAGE_DOWN", "PgDn"),
+            k!("KC_PAGE_UP", "PgUp", "KC_PGUP"),
+            k!("KC_PAGE_DOWN", "PgDn", "KC_PGDN"),
             k!("KC_LEFT", "←"),
             k!("KC_DOWN", "↓"),
             k!("KC_UP", "↑"),
             k!("KC_RIGHT", "→"),
-            k!("KC_CAPS", "Caps"),
-            k!("KC_PSCR", "PrtSc"),
+            k!("KC_CAPS", "Caps Lock", "KC_CAPS_LOCK"),
+            k!("CW_TOGG", "Caps Word", "QK_CAPS_WORD_TOGGLE"),
+            k!("KC_PSCR", "PrtSc", "KC_PRINT_SCREEN"),
         ],
     },
     Category {
@@ -145,10 +189,11 @@ pub const CATALOG: &[Category] = &[
             k!("KC_FIND", "Find"),
             k!("LCTL(KC_A)", "Select all"),
             k!("LCTL(KC_S)", "Save"),
-            k!("LGUI(KC_C)", "⌘C"),
-            k!("LGUI(KC_V)", "⌘V"),
+            k!("LGUI(KC_X)", "⌘X", "KC_MAC_CUT"),
+            k!("LGUI(KC_C)", "⌘C", "KC_MAC_COPY"),
+            k!("LGUI(KC_V)", "⌘V", "KC_MAC_PASTE"),
             k!("LGUI(KC_Z)", "⌘Z"),
-            k!("LGUI(KC_SPACE)", "Spotlight"),
+            k!("LGUI(KC_SPACE)", "Spotlight", "LGUI(KC_SPC)"),
             k!("LALT(KC_TAB)", "⌥Tab"),
             k!("LGUI(KC_TAB)", "⌘Tab"),
         ],
@@ -179,15 +224,15 @@ pub const CATALOG: &[Category] = &[
         name: "Media & System",
         templated: false,
         keys: &[
-            k!("KC_MPLY", "Play/Pause"),
-            k!("KC_MNXT", "Next"),
-            k!("KC_MPRV", "Prev"),
-            k!("KC_MSTP", "Stop"),
-            k!("KC_MUTE", "Mute"),
-            k!("KC_VOLU", "Vol +"),
-            k!("KC_VOLD", "Vol -"),
-            k!("KC_BRIU", "Bright +"),
-            k!("KC_BRID", "Bright -"),
+            k!("KC_MPLY", "Play/Pause", "KC_MEDIA_PLAY_PAUSE"),
+            k!("KC_MNXT", "Next", "KC_MEDIA_NEXT_TRACK"),
+            k!("KC_MPRV", "Prev", "KC_MEDIA_PREV_TRACK"),
+            k!("KC_MSTP", "Stop", "KC_MEDIA_STOP"),
+            k!("KC_MUTE", "Mute", "KC_AUDIO_MUTE"),
+            k!("KC_VOLU", "Vol +", "KC_AUDIO_VOL_UP"),
+            k!("KC_VOLD", "Vol -", "KC_AUDIO_VOL_DOWN"),
+            k!("KC_BRIU", "Bright +", "KC_BRIGHTNESS_UP"),
+            k!("KC_BRID", "Bright -", "KC_BRIGHTNESS_DOWN"),
             k!("KC_PWR", "Power"),
             k!("KC_SLEP", "Sleep"),
             k!("KC_WAKE", "Wake"),
@@ -205,11 +250,11 @@ pub const CATALOG: &[Category] = &[
             k!("KC_MS_D", "Move ↓"),
             k!("KC_MS_L", "Move ←"),
             k!("KC_MS_R", "Move →"),
-            k!("KC_BTN1", "Left click"),
-            k!("KC_BTN2", "Right click"),
-            k!("KC_BTN3", "Middle click"),
-            k!("KC_BTN4", "Button 4"),
-            k!("KC_BTN5", "Button 5"),
+            k!("KC_BTN1", "Left click", "KC_MS_BTN1"),
+            k!("KC_BTN2", "Right click", "KC_MS_BTN2"),
+            k!("KC_BTN3", "Middle click", "KC_MS_BTN3"),
+            k!("KC_BTN4", "Button 4", "KC_MS_BTN4"),
+            k!("KC_BTN5", "Button 5", "KC_MS_BTN5"),
             k!("KC_WH_U", "Wheel ↑"),
             k!("KC_WH_D", "Wheel ↓"),
             k!("KC_WH_L", "Wheel ←"),
@@ -223,14 +268,14 @@ pub const CATALOG: &[Category] = &[
         name: "Modifiers",
         templated: false,
         keys: &[
-            k!("KC_LCTL", "L Ctrl"),
-            k!("KC_LSFT", "L Shift"),
-            k!("KC_LALT", "L Alt/Opt"),
-            k!("KC_LGUI", "L Cmd/Win"),
-            k!("KC_RCTL", "R Ctrl"),
-            k!("KC_RSFT", "R Shift"),
-            k!("KC_RALT", "R Alt/Opt"),
-            k!("KC_RGUI", "R Cmd/Win"),
+            k!("KC_LCTL", "L Ctrl", "KC_LEFT_CTRL", "KC_LCTRL"),
+            k!("KC_LSFT", "L Shift", "KC_LEFT_SHIFT", "KC_LSHIFT"),
+            k!("KC_LALT", "L Alt/Opt", "KC_LEFT_ALT"),
+            k!("KC_LGUI", "L Cmd/Win", "KC_LEFT_GUI", "KC_LCMD"),
+            k!("KC_RCTL", "R Ctrl", "KC_RIGHT_CTRL", "KC_RCTRL"),
+            k!("KC_RSFT", "R Shift", "KC_RIGHT_SHIFT", "KC_RSHIFT"),
+            k!("KC_RALT", "R Alt/Opt", "KC_RIGHT_ALT"),
+            k!("KC_RGUI", "R Cmd/Win", "KC_RIGHT_GUI", "KC_RCMD"),
             k!("KC_HYPR", "Hyper"),
             k!("KC_MEH", "Meh"),
             k!("OSM(MOD_LSFT)", "One-shot Shift"),
@@ -256,8 +301,8 @@ pub const CATALOG: &[Category] = &[
         templated: false,
         keys: &[
             k!("RGB_TOG", "Toggle RGB"),
-            k!("RGB_MOD", "Next mode"),
-            k!("RGB_RMOD", "Prev mode"),
+            k!("RGB_MOD", "Next mode", "RGB_MODE_FORWARD"),
+            k!("RGB_RMOD", "Prev mode", "RGB_MODE_REVERSE"),
             k!("RGB_HUI", "Hue +"),
             k!("RGB_HUD", "Hue -"),
             k!("RGB_SAI", "Sat +"),
@@ -275,16 +320,16 @@ pub const CATALOG: &[Category] = &[
         name: "Numpad",
         templated: false,
         keys: &[
-            k!("KC_P1", "1"),
-            k!("KC_P2", "2"),
-            k!("KC_P3", "3"),
-            k!("KC_P4", "4"),
-            k!("KC_P5", "5"),
-            k!("KC_P6", "6"),
-            k!("KC_P7", "7"),
-            k!("KC_P8", "8"),
-            k!("KC_P9", "9"),
-            k!("KC_P0", "0"),
+            k!("KC_P1", "1", "KC_KP_1"),
+            k!("KC_P2", "2", "KC_KP_2"),
+            k!("KC_P3", "3", "KC_KP_3"),
+            k!("KC_P4", "4", "KC_KP_4"),
+            k!("KC_P5", "5", "KC_KP_5"),
+            k!("KC_P6", "6", "KC_KP_6"),
+            k!("KC_P7", "7", "KC_KP_7"),
+            k!("KC_P8", "8", "KC_KP_8"),
+            k!("KC_P9", "9", "KC_KP_9"),
+            k!("KC_P0", "0", "KC_KP_0"),
             k!("KC_PDOT", "."),
             k!("KC_PPLS", "+"),
             k!("KC_PMNS", "-"),
@@ -298,7 +343,10 @@ pub const CATALOG: &[Category] = &[
     Category {
         name: "Special",
         templated: false,
-        keys: &[k!("KC_TRNS", "▽ Transparent"), k!("KC_NO", "✗ Disabled")],
+        keys: &[
+            k!("KC_TRNS", "▽ Transparent", "KC_TRANSPARENT"),
+            k!("KC_NO", "✗ Disabled"),
+        ],
     },
 ];
 
@@ -320,6 +368,22 @@ pub fn needs_extrakey(code: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picker_finds_catalog_codes_aliases_and_layer_targets() {
+        for (index, cat) in CATALOG.iter().enumerate() {
+            for key in cat.keys {
+                let code = key.code.replace("{n}", "12");
+                for spelling in std::iter::once(code.as_str()).chain(key.aliases.iter().copied()) {
+                    let (found, entry, layer) = find_binding(spelling).unwrap();
+                    assert_eq!((found, entry.code), (index, key.code), "{spelling}");
+                    assert_eq!(layer, cat.templated.then_some(12));
+                }
+            }
+        }
+        assert!(find_binding("LT(2,KC_X)").is_none());
+        assert!(find_binding("MY_KEY").is_none());
+    }
 
     #[test]
     fn feature_detection() {

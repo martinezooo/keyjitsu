@@ -2,8 +2,6 @@
 //! transparent, click-through live picture of the keyboard appears on screen:
 //! current layer's legends, keys lighting up as you press them.
 
-#![cfg(target_os = "macos")]
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
