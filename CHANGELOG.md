@@ -5,6 +5,9 @@ All notable changes to Keyjitsu are documented here. This project follows
 
 ## [Unreleased]
 
+### Changed
+- On macOS, the red close button quits Keyjitsu. Use the yellow button to minimize it and keep it running. Closing is blocked while firmware is being written.
+
 ## [0.10.0-beta.11]
 
 ### Added

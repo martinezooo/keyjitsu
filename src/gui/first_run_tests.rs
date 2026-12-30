@@ -722,14 +722,10 @@ fn first_run_restart_check() {
 
 #[test]
 #[ignore = "GUI integration; requires an empty disposable HOME"]
-fn main_window_close_respects_background_and_flash() {
+fn main_window_close_quits_unless_writing_firmware() {
     disposable_home();
     let mut ui = Harness::new(no_device());
-    for (writing, quit) in [(false, false), (true, false), (true, true), (false, true)] {
-        #[cfg(target_os = "macos")]
-        {
-            ui.app.tray_quit_armed = quit;
-        }
+    for writing in [false, true, false] {
         ui.app.flash_state = writing.then_some(FlashState::Working {
             phase: "Writing firmware",
             fraction: 0.5,
@@ -746,27 +742,28 @@ fn main_window_close_respects_background_and_flash() {
             .push(egui::ViewportEvent::Close);
         let output = ui.ctx.run(input, |ctx| ui.app.update_frame(ctx));
         let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
-        let hide = cfg!(target_os = "macos") && (!quit || writing);
         assert_eq!(
             commands.contains(&egui::ViewportCommand::CancelClose),
-            hide || writing
+            writing
         );
-        assert_eq!(
-            commands.contains(&egui::ViewportCommand::Visible(false)),
-            hide
-        );
-        assert_eq!(ui.app.flash_close_blocked, writing && !hide);
-        #[cfg(target_os = "macos")]
-        if hide {
-            assert!(!ui.app.tray_quit_armed);
-            crate::macos_status::request_open_for_test();
-            let reopened = ui.frame(vec![]);
-            let commands = &reopened.viewport_output[&egui::ViewportId::ROOT].commands;
-            assert!(commands.contains(&egui::ViewportCommand::Visible(true)));
-            assert!(commands.contains(&egui::ViewportCommand::Minimized(false)));
-            assert!(commands.contains(&egui::ViewportCommand::Focus));
-        }
+        assert!(!commands.contains(&egui::ViewportCommand::Visible(false)));
+        assert!(!commands.contains(&egui::ViewportCommand::Minimized(true)));
+        assert_eq!(ui.app.flash_close_blocked, writing);
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "GUI integration; requires an empty disposable HOME"]
+fn dock_reopen_restores_minimized_window() {
+    disposable_home();
+    let mut ui = Harness::new(no_device());
+    crate::macos_status::request_open_for_test();
+    let reopened = ui.frame(vec![]);
+    let commands = &reopened.viewport_output[&egui::ViewportId::ROOT].commands;
+    assert!(commands.contains(&egui::ViewportCommand::Visible(true)));
+    assert!(commands.contains(&egui::ViewportCommand::Minimized(false)));
+    assert!(commands.contains(&egui::ViewportCommand::Focus));
 }
 
 /// Test the actual disabled update control; the candidate is deliberately
@@ -1392,13 +1389,26 @@ fn theme_toggle_persists_at_minimum_size() {
     {
         let mut ui = Harness::new(no_device());
         ui.screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(980., 600.));
+        let layout = ui.settle();
+        assert!(find_text(&layout, ui.screen, "Light mode").is_none());
+        assert!(find_text(&layout, ui.screen, "Theme · dark").is_none());
+        assert!(find_text(&layout, ui.screen, "Theme · light").is_none());
+        ui.app.tab = Tab::Tools;
         let output = ui.settle();
-        let label = if light {
-            "Theme · light"
-        } else {
-            "Theme · dark"
-        };
-        let pos = find_text(&output, ui.screen, label).expect("visible theme toggle");
+        let label =
+            find_text(&output, ui.screen, "Light mode").expect("visible appearance setting");
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Circle(knob)
+                    if knob.center.x > label.x && (knob.center.y - label.y).abs() < 5.0 =>
+                {
+                    Some(knob.center)
+                }
+                _ => None,
+            })
+            .expect("light mode switch beside its label");
         assert_eq!(ui.ctx.style().visuals.dark_mode, !light);
         ui.click(pos);
         assert_eq!(ui.ctx.style().visuals.dark_mode, light);

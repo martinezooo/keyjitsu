@@ -287,6 +287,12 @@ impl App {
     }
 
     pub(super) fn ui_app_card(&mut self, ui: &mut egui::Ui) {
+        let mut light = pal::light();
+        if toggle_row(ui, "Light mode", &mut light) {
+            setup_style(ui.ctx(), light);
+            self.persist_config("saving theme preference", move |cfg| cfg.light_mode = light);
+        }
+
         #[cfg(target_os = "macos")]
         {
             let mut on = crate::platform::autostart_enabled();
@@ -309,9 +315,9 @@ impl App {
                 ui.weak("Toggle Start at login off and on after moving the app.");
             });
             ui.add_space(8.0);
-            ui.separator();
         }
 
+        ui.separator();
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Updates").strong().color(pal::TEXT()));

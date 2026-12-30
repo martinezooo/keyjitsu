@@ -262,6 +262,13 @@ uint8_t dance_step(tap_dance_state_t *state) {
     let mut fns = String::new();
     let mut entries = String::new();
     for (i, d) in dances.iter().enumerate() {
+        // Resolve word deletion on the second press, before another key can
+        // turn it into two Backspaces or a third tap can swallow the pair.
+        // A configured tap-hold still needs the normal QMK decision window.
+        let word_delete = match (d.tap.as_deref(), d.double_tap.as_deref(), &d.tap_hold) {
+            (Some("KC_BSPC"), Some(code @ ("LALT(KC_BSPC)" | "LCTL(KC_BSPC)")), None) => Some(code),
+            _ => None,
+        };
         let mut fin = String::new();
         let mut rst = String::new();
         let mut arm = |step: &str, code: &Option<String>, double_single: bool| {
@@ -277,7 +284,7 @@ uint8_t dance_step(tap_dance_state_t *state) {
 "
                     ));
                 }
-                // The fast-double-tap arm only makes sense for plain keycodes,
+                // Interrupted pairs can repeat plain keycodes,
                 // never a layer-switch family (they aren't register_code16-able).
                 if double_single
                     && !is_layer_switch(c)
@@ -293,10 +300,27 @@ uint8_t dance_step(tap_dance_state_t *state) {
                 }
             }
         };
-        arm("SINGLE_TAP", &d.tap, true);
+        arm("SINGLE_TAP", &d.tap, word_delete.is_none());
         arm("SINGLE_HOLD", &d.hold, false);
-        arm("DOUBLE_TAP", &d.double_tap, false);
+        if word_delete.is_none() {
+            arm("DOUBLE_TAP", &d.double_tap, false);
+        }
         arm("DOUBLE_HOLD", &d.tap_hold, false);
+        let on_tap = if let Some(code) = word_delete {
+            fns.push_str(&format!(
+                "
+static void dance_kj_{i}_on_tap(tap_dance_state_t *state, void *user_data) {{
+    if (state->count == 2) {{
+        tap_code16_delay({code}, 10);
+        state->finished = true;
+    }}
+}}
+"
+            ));
+            format!("dance_kj_{i}_on_tap")
+        } else {
+            "NULL".to_string()
+        };
         fns.push_str(&format!(
             "
 static tap dance_state_kj_{i};
@@ -311,6 +335,7 @@ void dance_kj_{i}_finished(tap_dance_state_t *state, void *user_data) {{
 }}
 
 void dance_kj_{i}_reset(tap_dance_state_t *state, void *user_data) {{
+    if (!dance_state_kj_{i}.step) return;
     wait_ms(10);
     switch (dance_state_kj_{i}.step) {{
 {rst}    }}
@@ -319,7 +344,7 @@ void dance_kj_{i}_reset(tap_dance_state_t *state, void *user_data) {{
 "
         ));
         entries.push_str(&format!(
-            "        [DANCE_KJ_{i}] = ACTION_TAP_DANCE_FN_ADVANCED(NULL, dance_kj_{i}_finished, dance_kj_{i}_reset),
+            "        [DANCE_KJ_{i}] = ACTION_TAP_DANCE_FN_ADVANCED({on_tap}, dance_kj_{i}_finished, dance_kj_{i}_reset),
 "
         ));
     }
@@ -1431,6 +1456,32 @@ bool rgb_matrix_indicators_user(void) {
             keycode: "KC_A".into(),
         }];
         assert!(apply_edits(SAMPLE, &edits).is_err());
+    }
+
+    #[test]
+    fn backspace_resolves_word_delete_once_on_second_press() {
+        let mut dance = DanceSpec {
+            layer: 0,
+            position: 1,
+            tap: Some("KC_BSPC".into()),
+            hold: Some("MO(2)".into()),
+            double_tap: Some("LALT(KC_BSPC)".into()),
+            tap_hold: None,
+        };
+        let out = apply_dances(SAMPLE, &[dance.clone()]).unwrap();
+        assert!(out.contains("ACTION_TAP_DANCE_FN_ADVANCED(dance_kj_0_on_tap,"));
+        assert!(out.contains("if (state->count == 2) {\n        tap_code16_delay(LALT(KC_BSPC), 10);\n        state->finished = true;"));
+        assert_eq!(out.matches("LALT(KC_BSPC)").count(), 1);
+        assert!(!out.contains("case DOUBLE_SINGLE_TAP:"));
+        assert!(out.contains("case SINGLE_TAP: register_code16(KC_BSPC);"));
+        assert!(out.contains("case SINGLE_HOLD: layer_on(2);"));
+        assert!(out.contains("case SINGLE_HOLD: layer_off(2);"));
+
+        dance.tap_hold = Some("KC_DEL".into());
+        let out = apply_dances(SAMPLE, &[dance]).unwrap();
+        assert!(!out.contains("dance_kj_0_on_tap"));
+        assert!(out.contains("case DOUBLE_TAP: register_code16(LALT(KC_BSPC));"));
+        assert!(out.contains("case DOUBLE_HOLD: register_code16(KC_DEL);"));
     }
 
     #[test]
