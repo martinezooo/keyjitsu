@@ -1392,13 +1392,26 @@ fn theme_toggle_persists_at_minimum_size() {
     {
         let mut ui = Harness::new(no_device());
         ui.screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(980., 600.));
+        let layout = ui.settle();
+        assert!(find_text(&layout, ui.screen, "Light mode").is_none());
+        assert!(find_text(&layout, ui.screen, "Theme · dark").is_none());
+        assert!(find_text(&layout, ui.screen, "Theme · light").is_none());
+        ui.app.tab = Tab::Tools;
         let output = ui.settle();
-        let label = if light {
-            "Theme · light"
-        } else {
-            "Theme · dark"
-        };
-        let pos = find_text(&output, ui.screen, label).expect("visible theme toggle");
+        let label =
+            find_text(&output, ui.screen, "Light mode").expect("visible appearance setting");
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Circle(knob)
+                    if knob.center.x > label.x && (knob.center.y - label.y).abs() < 5.0 =>
+                {
+                    Some(knob.center)
+                }
+                _ => None,
+            })
+            .expect("light mode switch beside its label");
         assert_eq!(ui.ctx.style().visuals.dark_mode, !light);
         ui.click(pos);
         assert_eq!(ui.ctx.style().visuals.dark_mode, light);

@@ -1871,7 +1871,7 @@ impl App {
                 // Reserve exactly as much room as the footer needs. The old
                 // fixed 34 px budget caused status controls to overlap/compress
                 // as soon as Guard + Minimap + another state were visible.
-                let mut footer_rows = 2usize; // minimap lock and theme
+                let mut footer_rows = 1usize; // minimap lock
                 #[cfg(target_os = "macos")]
                 {
                     footer_rows += 1; // guard
@@ -1964,21 +1964,6 @@ impl App {
                 );
                 if resp.clicked() {
                     self.set_minimap_locked(!self.minimap_locked);
-                }
-                let light = pal::light();
-                let label = if light {
-                    "Theme · light"
-                } else {
-                    "Theme · dark"
-                };
-                if sidebar_status_row(ui, label, pal::TEXT_DIM(), true)
-                    .on_hover_text("Switch between light and dark mode.")
-                    .clicked()
-                {
-                    setup_style(ctx, !light);
-                    self.persist_config("saving theme preference", move |cfg| {
-                        cfg.light_mode = !light
-                    });
                 }
                 if cfg!(target_os = "macos") && self.autolayer_enabled {
                     sidebar_status_row(ui, "Autolayer · on", pal::GREEN(), false)
