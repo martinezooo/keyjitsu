@@ -722,14 +722,10 @@ fn first_run_restart_check() {
 
 #[test]
 #[ignore = "GUI integration; requires an empty disposable HOME"]
-fn main_window_close_respects_background_and_flash() {
+fn main_window_close_quits_unless_writing_firmware() {
     disposable_home();
     let mut ui = Harness::new(no_device());
-    for (writing, quit) in [(false, false), (true, false), (true, true), (false, true)] {
-        #[cfg(target_os = "macos")]
-        {
-            ui.app.tray_quit_armed = quit;
-        }
+    for writing in [false, true, false] {
         ui.app.flash_state = writing.then_some(FlashState::Working {
             phase: "Writing firmware",
             fraction: 0.5,
@@ -746,27 +742,28 @@ fn main_window_close_respects_background_and_flash() {
             .push(egui::ViewportEvent::Close);
         let output = ui.ctx.run(input, |ctx| ui.app.update_frame(ctx));
         let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
-        let hide = cfg!(target_os = "macos") && (!quit || writing);
         assert_eq!(
             commands.contains(&egui::ViewportCommand::CancelClose),
-            hide || writing
+            writing
         );
-        assert_eq!(
-            commands.contains(&egui::ViewportCommand::Visible(false)),
-            hide
-        );
-        assert_eq!(ui.app.flash_close_blocked, writing && !hide);
-        #[cfg(target_os = "macos")]
-        if hide {
-            assert!(!ui.app.tray_quit_armed);
-            crate::macos_status::request_open_for_test();
-            let reopened = ui.frame(vec![]);
-            let commands = &reopened.viewport_output[&egui::ViewportId::ROOT].commands;
-            assert!(commands.contains(&egui::ViewportCommand::Visible(true)));
-            assert!(commands.contains(&egui::ViewportCommand::Minimized(false)));
-            assert!(commands.contains(&egui::ViewportCommand::Focus));
-        }
+        assert!(!commands.contains(&egui::ViewportCommand::Visible(false)));
+        assert!(!commands.contains(&egui::ViewportCommand::Minimized(true)));
+        assert_eq!(ui.app.flash_close_blocked, writing);
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "GUI integration; requires an empty disposable HOME"]
+fn dock_reopen_restores_minimized_window() {
+    disposable_home();
+    let mut ui = Harness::new(no_device());
+    crate::macos_status::request_open_for_test();
+    let reopened = ui.frame(vec![]);
+    let commands = &reopened.viewport_output[&egui::ViewportId::ROOT].commands;
+    assert!(commands.contains(&egui::ViewportCommand::Visible(true)));
+    assert!(commands.contains(&egui::ViewportCommand::Minimized(false)));
+    assert!(commands.contains(&egui::ViewportCommand::Focus));
 }
 
 /// Test the actual disabled update control; the candidate is deliberately

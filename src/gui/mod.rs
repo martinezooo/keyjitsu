@@ -423,8 +423,6 @@ struct App {
     guard_enabled: bool,
     #[cfg(target_os = "macos")]
     guard_error: Option<String>,
-    #[cfg(target_os = "macos")]
-    tray_quit_armed: bool,
     rules: Vec<AutolayerRule>,
     rules_dirty: bool,
     autolayer_enabled: bool,
@@ -1140,8 +1138,6 @@ impl App {
             guard_enabled: cfg.guard_enabled,
             #[cfg(target_os = "macos")]
             guard_error: None,
-            #[cfg(target_os = "macos")]
-            tray_quit_armed: false,
             rules: cfg.autolayer_rules,
             rules_dirty: false,
             autolayer_enabled: cfg.autolayer_enabled,
@@ -1675,7 +1671,6 @@ impl App {
                 if writing_firmware {
                     self.flash_close_blocked = true;
                 } else {
-                    self.tray_quit_armed = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
@@ -1684,23 +1679,9 @@ impl App {
                 self.minimap_locked,
                 !writing_firmware,
             );
-
-            if ctx.input(|i| i.viewport().close_requested()) {
-                if self.tray_quit_armed && !writing_firmware {
-                    // Explicit Quit from the menu bar: allow the root viewport
-                    // to close and run normal App cleanup.
-                } else {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                    self.tray_quit_armed = false;
-                    self.flash_close_blocked = false;
-                }
-            } else if !writing_firmware {
-                self.flash_close_blocked = false;
-            }
         }
 
-        #[cfg(not(target_os = "macos"))]
+        // Let the main window close and run on_exit unless firmware is being written.
         if ctx.input(|i| i.viewport().close_requested()) && writing_firmware {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.flash_close_blocked = true;
